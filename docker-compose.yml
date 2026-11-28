@@ -40,10 +40,14 @@ services:
   #   ports: ["3000:3000"]
   #   # Se activa en el Sprint 2
 
-  # notifications:
-  #   build: ./notification-service
-  #   ports: ["4000:4000"]
-  #   # Se activa en el Sprint 4
+  notifications:
+    build: ./notification-service
+    ports:
+      - "4000:4000"
+    environment:
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - redis
 
 volumes:
   postgres_data:
