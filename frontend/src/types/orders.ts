@@ -10,7 +10,8 @@
  * API).
  *
  * Block 3A.1 cubría lectura únicamente. Block 3B.1 agregó
- * OrderCreate. Block 3B.2 agrega OrderStatusUpdate.
+ * OrderCreate. Block 3B.2 agregó OrderStatusUpdate, restringido a
+ * `cancelled` desde el rediseño de cancelación de OrderDetail.
  */
 
 /** backend/app/models.py::OrderPriority */
@@ -40,11 +41,15 @@ export interface OrderCreate {
 }
 
 /**
- * backend/app/schemas.py::OrderStatusUpdate — payload para PATCH
- * /api/orders/{id}/status. El backend no valida transiciones (asigna
- * payload.status directo), así que no hay ningún subconjunto de
- * OrderStatus restringido acá tampoco.
+ * Payload para PATCH /api/orders/{id}/status (cancelación
+ * administrativa, secciones 6 y 7 del master spec).
+ *
+ * El schema del backend (`OrderStatusUpdate`) tipa `status` con todo
+ * el enum `OrderStatus`, pero el endpoint solo acepta `cancelled`
+ * (cualquier otro valor responde 400). El frontend restringe el tipo
+ * a `'cancelled'` para que no pueda construir otro payload; el
+ * contrato real del backend no cambia.
  */
 export interface OrderStatusUpdate {
-  status: OrderStatus
+  status: 'cancelled'
 }
