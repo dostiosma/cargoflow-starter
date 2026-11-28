@@ -113,3 +113,33 @@ def test_environment_instruments_detect_lock_wait_and_skip_locked(pg):
     assert finished.is_set() and not thread.is_alive()
     assert wait_until(lambda: not observer.ungranted_locks(), 10)
     assert pg.app_engine.pool.checkedout() == 0
+
+
+def test_environment_transaction_timeout_exists_only_from_postgresql_17(pg):
+    """El contrato FIFO no depende de transaction_timeout: solo existe desde PostgreSQL 17.
+
+    Con la version declarada (PostgreSQL 16) `SHOW transaction_timeout` DEBE fallar y la cota de
+    retencion se apoya en statement_timeout e idle_in_transaction_session_timeout (spec seccion 6).
+    Si algun dia el servidor es >= 17 la prueba exige lo contrario y hay que revisar el contrato.
+    """
+    with pg.observer_engine.connect() as conn:
+        version = int(conn.execute(sa.text("SHOW server_version_num")).scalar_one())
+        try:
+            conn.execute(sa.text("SHOW transaction_timeout"))
+            exists = True
+        except sa.exc.DBAPIError:
+            exists = False
+    assert exists == (version >= 170000), (version, exists)
+
+
+def test_environment_orders_created_at_column_is_timestamp_6_not_null_and_without_default(pg):
+    """+1 microsegundo solo es estrictamente mayor con precision 6 (con menos se redondea)."""
+    with pg.observer_engine.connect() as conn:
+        row = conn.execute(
+            sa.text(
+                "SELECT data_type, datetime_precision, is_nullable, column_default "
+                "FROM information_schema.columns WHERE table_name = 'orders' AND column_name = 'created_at'"
+            )
+        ).mappings().one()
+    assert row["data_type"] == "timestamp without time zone", dict(row)
+    assert row["datetime_precision"] == 6 and row["is_nullable"] == "NO" and row["column_default"] is None, dict(row)

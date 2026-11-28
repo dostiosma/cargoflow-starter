@@ -1,6 +1,8 @@
+import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -10,11 +12,13 @@ from app.deps import (
     get_n8n_service,
 )
 from app.events import publish_shipment_risk_alert, publish_shipment_status_changed
+from app.fifo import FIFO_FAILURES, FIFO_INTERNAL_ERROR_DETAIL, acquire_queue_point, to_internal_error
 from app.models import Order, OrderStatus, Shipment, User
 from app.schemas import ShipmentOut, ShipmentRiskUpdate, ShipmentStatusUpdate
 from app.shipment_lifecycle import apply_terminal_state
 
 router = APIRouter(prefix="/api/shipments", tags=["shipments"])
+logger = logging.getLogger("cargoflow.shipments")
 
 
 @router.get("", response_model=list[ShipmentOut])
@@ -30,11 +34,13 @@ def list_shipments(
     rechaza FastAPI con 422. El parametro interno se llama status_filter para no
     tapar el modulo `status` importado de FastAPI.
     """
-    query = db.query(Shipment)
+    query = db.query(Shipment).join(Order, Order.id == Shipment.order_id)
     if status_filter is not None:
         # Shipment es la fuente de verdad del estado operacional (seccion 6)
         query = query.filter(Shipment.status == status_filter)
-    return query.order_by(Shipment.order_id).all()
+    # Orden de la cola FIFO (seccion 7, «Orden de GET /api/shipments»): orders.created_at ASC y,
+    # a igualdad, shipments.id ASC. El Cron procesa esta lista en este orden.
+    return query.order_by(Order.created_at.asc(), Shipment.id.asc()).all()
 
 
 @router.get("/{shipment_id}", response_model=ShipmentOut)
@@ -169,26 +175,44 @@ def assign_shipment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    # 1) Bloquear la propia fila del Shipment antes de leer/decidir nada. Esto
-    # evita que dos requests concurrentes sobre el MISMO shipment_id pasen
-    # ambas la comprobacion de idempotencia antes de que ninguna comitee: la
-    # segunda queda esperando aca hasta que la primera termine, y al
-    # destrabarse relee el estado ya actualizado por la primera.
+    """Asigna vehiculo y conductor respetando la cola FIFO estricta (secciones 6 y 7 del spec).
+
+    Orden de resolucion: 401/403 (dependencias), 404, idempotencia (200, assignment_created=false),
+    inconsistencia de datos (500), posicion en la cola (409), recursos (400), asignacion (200).
+    """
+    try:
+        return _assign_locked(shipment_id, db)
+    except FIFO_FAILURES as exc:
+        # Limite de espera o de duracion agotado, sesion terminada o configuracion FIFO incompleta.
+        raise to_internal_error(db, exc, "POST /api/shipments/{id}/assign") from exc
+
+
+def _assign_locked(shipment_id: uuid.UUID, db: Session):
+    # 0) Punto de serializacion de la cola: LO PRIMERO, antes de cualquier consulta de Shipment,
+    # Order, Vehicle o Driver (la dependencia get_current_user solo lee el usuario). Con el punto
+    # tomado, todas las decisiones usan sentencias posteriores y ningun objeto cargado antes.
+    acquire_queue_point(db)
+
+    # 1) Bloquear la propia fila del Shipment antes de leer/decidir nada. Se conserva SIEMPRE:
+    # cancelar, cambiar el estado y actualizar el riesgo NO toman el punto de serializacion y
+    # compiten por esta fila. populate_existing(): el estado leido es el mas reciente aunque la
+    # Session ya conociera el objeto.
     shipment = (
         db.query(Shipment)
         .filter(Shipment.id == shipment_id)
+        .populate_existing()
         .with_for_update()
         .first()
     )
     if shipment is None:
+        db.rollback()  # libera el punto de inmediato, sin esperar al cierre de la sesion
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Envio no encontrado")
 
-    # 2) Idempotencia (D3), ya con el shipment bloqueado y con su estado mas
-    # reciente: si ya tiene vehiculo/conductor o no esta pending, devolver la
-    # asignacion existente tal cual, sin volver a buscar recursos, sin commit
-    # adicional y sin publicar el evento de nuevo.
-    if shipment.status != OrderStatus.pending or shipment.vehicle_id or shipment.driver_id:
-        return {
+    # 2) Idempotencia (D3), ya con el shipment bloqueado y con su estado mas reciente: si ya no
+    # esta pending (assigned, in_transit, delivered o cancelled) se devuelve tal cual, sin buscar
+    # recursos, sin commit y sin publicar el evento de nuevo. Nunca recibe 409.
+    if shipment.status != OrderStatus.pending:
+        response = {
             "id": shipment.id,
             "order_id": shipment.order_id,
             "vehicle_id": shipment.vehicle_id,
@@ -197,12 +221,49 @@ def assign_shipment(
             "message": "El envio ya estaba asignado",
             "assignment_created": False,
         }
+        db.rollback()  # los valores ya se copiaron: el rollback expira los atributos del ORM
+        return response
 
-    # 3-4) Seleccion FIFO del vehiculo disponible, protegida contra una
-    # carrera entre shipments DISTINTOS con FOR UPDATE SKIP LOCKED bajo
-    # Postgres: si otra transaccion ya tiene lock sobre el vehiculo mas
-    # antiguo disponible, esta salta esa fila y toma la siguiente en vez de
-    # esperar o arriesgarse a leer un estado que dejo de ser valido.
+    # 3) Inconsistencia de datos: pending con datos de asignacion (basta uno de los cuatro, que la
+    # asignacion fija a la vez). No es idempotencia: 500 sin modificar nada ni publicar eventos. El
+    # Shipment sigue pending, permanece en la cola y los posteriores reciben 409 (FIFO no se relaja).
+    anomalous = [
+        name
+        for name in ("vehicle_id", "driver_id", "assigned_at", "estimated_delivery")
+        if getattr(shipment, name) is not None
+    ]
+    if anomalous:
+        logger.error(
+            "Inconsistencia FIFO: el shipment %s esta pending con campos de asignacion no nulos: %s",
+            shipment_id,
+            ", ".join(anomalous),
+        )
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=FIFO_INTERNAL_ERROR_DETAIL)
+
+    # 4) Posicion en la cola: el primer Shipment pending (orders.created_at ASC, shipments.id ASC),
+    # leido con una consulta propia posterior a la adquisicion del punto. Consulta simple: sin
+    # FOR UPDATE ni SKIP LOCKED (saltaria a un anterior bloqueado y dejaria pasar a uno posterior).
+    # La cola incluye a TODOS los pending, tambien a los que tienen una inconsistencia.
+    first_pending_id = db.execute(
+        select(Shipment.id)
+        .join(Order, Order.id == Shipment.order_id)
+        .where(Shipment.status == OrderStatus.pending)
+        .order_by(Order.created_at.asc(), Shipment.id.asc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if first_pending_id != shipment.id:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="El envio no es el siguiente de la cola de pendientes",
+        )
+
+    # 5-6) Seleccion FIFO del vehiculo disponible. Con el punto de serializacion, dos asignaciones
+    # nunca compiten entre si por recursos; SKIP LOCKED se conserva porque evita que el punto
+    # global quede detenido por filas de Vehicle/Driver retenidas por operaciones que NO toman el
+    # punto (cancelar, cambiar el estado de un vehiculo o conductor): esta salta esa fila y toma la
+    # siguiente en vez de esperar.
     vehicle_query = (
         db.query(Vehicle)
         .filter(Vehicle.status == VehicleStatus.available)
@@ -212,9 +273,10 @@ def assign_shipment(
         vehicle_query = vehicle_query.with_for_update(skip_locked=True)
     vehicle = vehicle_query.first()
     if vehicle is None:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No hay vehiculos disponibles")
 
-    # 5-6) Mismo patron para el conductor disponible.
+    # Mismo patron para el conductor disponible.
     driver_query = (
         db.query(Driver)
         .filter(Driver.status == DriverStatus.available)
@@ -224,11 +286,11 @@ def assign_shipment(
         driver_query = driver_query.with_for_update(skip_locked=True)
     driver = driver_query.first()
     if driver is None:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No hay conductores disponibles")
 
-    # 7-12) Asignacion real: recursos, estado del shipment, ETA y espejo en
-    # Order, todo dentro de la misma transaccion (un unico commit en el
-    # punto 13).
+    # 7) Asignacion real: recursos, estado del shipment, ETA y espejo en Order, todo dentro de la
+    # misma transaccion (un unico commit).
     now = datetime.now(timezone.utc)
     shipment.vehicle_id = vehicle.id
     shipment.driver_id = driver.id
@@ -241,12 +303,12 @@ def assign_shipment(
     order = shipment.order
     order.status = OrderStatus.assigned
 
-    # 13) Un unico commit para toda la asignacion.
+    # 8) Un unico commit para toda la asignacion (libera tambien el punto de serializacion).
     db.commit()
     db.refresh(shipment)
 
-    # 14) Publicar el evento solo despues de un commit exitoso, y solo en
-    # este camino real de asignacion (nunca en el camino idempotente).
+    # 9) Publicar el evento solo despues de un commit exitoso, y solo en este camino real de
+    # asignacion (nunca en el idempotente, ni en 400, 409 o 500).
     publish_shipment_status_changed(shipment.id, shipment.status)
 
     return {

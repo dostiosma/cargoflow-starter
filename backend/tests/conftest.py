@@ -1,12 +1,16 @@
+import itertools
+from datetime import datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.config import settings
 from app.database import Base, get_db
 from app.main import app
+from app.models import Order
 
 SQLALCHEMY_TEST_URL = "sqlite:///:memory:"
 
@@ -32,6 +36,29 @@ def isolate_n8n_settings(monkeypatch):
     monkeypatch.setattr(settings, "n8n_webhook_url", "")
     monkeypatch.setattr(settings, "n8n_webhook_secret", "")
     monkeypatch.setattr(settings, "n8n_api_key", "")
+
+
+# created_at de los Order que las pruebas construyen a mano. Orders.created_at es NOT NULL y SIN
+# default (seccion 6 del master spec): en produccion lo genera siempre FastAPI dentro del punto de
+# serializacion de la cola FIFO (app/fifo.py). Estas pruebas construyen `Order(...)` directamente y
+# solo necesitan un valor explicito y CRECIENTE (el orden de la cola es entonces determinista); el
+# valor queda lejos en el pasado, por eso nunca se confunde con el que genera el endpoint.
+_FIXTURE_ORDER_BASE = datetime(2026, 1, 1, 8, 0, 0)
+
+
+@pytest.fixture(autouse=True)
+def explicit_increasing_created_at_for_direct_order_inserts():
+    counter = itertools.count()
+
+    def fill_created_at(mapper, connection, target):
+        if target.created_at is None:
+            target.created_at = _FIXTURE_ORDER_BASE + timedelta(seconds=next(counter))
+
+    event.listen(Order, "before_insert", fill_created_at)
+    try:
+        yield
+    finally:
+        event.remove(Order, "before_insert", fill_created_at)
 
 
 @pytest.fixture()

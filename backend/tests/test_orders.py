@@ -429,6 +429,265 @@ def test_cancel_order_survives_redis_failure(client, auth_headers, db_session, m
     assert shipment.status == OrderStatus.cancelled
 
 
+# ---------------------------------------------------------------------------
+# Cancelacion de un Shipment pending con datos de asignacion (inconsistencia -> 500)
+# ---------------------------------------------------------------------------
+_ASSIGNMENT_FIELDS = ("vehicle_id", "driver_id", "assigned_at", "estimated_delivery")
+
+_SHIPMENT_COLUMNS = (
+    "status", "vehicle_id", "driver_id", "assigned_at", "estimated_delivery", "actual_delivery",
+    "delay_risk_score",
+)
+
+
+def _snapshot(db_session):
+    """Estado persistido completo (Order, Shipment, Vehicle, Driver), releido desde la base."""
+    db_session.expire_all()
+    return {
+        "orders": {o.id: o.status for o in db_session.query(Order).all()},
+        "shipments": {
+            s.id: tuple(getattr(s, column) for column in _SHIPMENT_COLUMNS)
+            for s in db_session.query(Shipment).all()
+        },
+        "vehicles": {v.id: v.status for v in db_session.query(Vehicle).all()},
+        "drivers": {d.id: d.status for d in db_session.query(Driver).all()},
+    }
+
+
+@pytest.fixture()
+def tx_calls(db_session, monkeypatch):
+    """Registra los commit y rollback EXPLICITOS que hace el endpoint sobre la sesion del test.
+
+    Los tests vacian la lista (`clear()`) despues de preparar los datos, que tambien hacen commit.
+    """
+    calls = []
+    original_commit = db_session.commit
+    original_rollback = db_session.rollback
+
+    def spy_commit():
+        calls.append("commit")
+        return original_commit()
+
+    def spy_rollback():
+        calls.append("rollback")
+        return original_rollback()
+
+    monkeypatch.setattr(db_session, "commit", spy_commit)
+    monkeypatch.setattr(db_session, "rollback", spy_rollback)
+    return calls
+
+
+@pytest.fixture()
+def terminal_state_calls(monkeypatch):
+    """Cuenta las llamadas a apply_terminal_state() del router, sin cambiar su comportamiento."""
+    calls = []
+    real = orders_module.apply_terminal_state
+
+    def spy(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(orders_module, "apply_terminal_state", spy)
+    return calls
+
+
+def _make_pending_with_assignment_data(db_session, tag, fields):
+    """Shipment A `pending` con `fields` no nulos y un Shipment B activo que usa el mismo vehiculo
+    y conductor (in_use / busy): el escenario peligroso, donde liberar los recursos de A los dejaria
+    `available` mientras B los usa.
+    """
+    vehicle, driver = _make_resources(db_session, tag)
+    _, active_shipment = _make_order_with_shipment(
+        db_session, OrderStatus.assigned, vehicle=vehicle, driver=driver
+    )
+    order, shipment = _make_order_with_shipment(db_session, OrderStatus.pending)
+    values = {
+        "vehicle_id": vehicle.id,
+        "driver_id": driver.id,
+        "assigned_at": datetime(2026, 1, 1, 9, 0, 0),
+        "estimated_delivery": datetime(2026, 1, 1, 13, 0, 0),
+    }
+    for name in fields:
+        setattr(shipment, name, values[name])
+    db_session.commit()
+    return order, shipment, vehicle, driver, active_shipment
+
+
+def _assert_rejected_without_changes(
+    response, db_session, before, publish_mock, terminal_state_calls, tx_calls, caplog, shipment_id, fields
+):
+    assert response.status_code == 500
+    # Nada cambia: ni Order, ni Shipment (incluidos sus campos de asignacion), ni Vehicle ni Driver.
+    assert _snapshot(db_session) == before
+    # Rollback explicito, ningun commit, ningun evento y apply_terminal_state() no se invoca.
+    assert "rollback" in tx_calls
+    assert "commit" not in tx_calls
+    publish_mock.assert_not_called()
+    assert terminal_state_calls == []
+    # El log lleva el id del Shipment y exactamente los campos inconsistentes.
+    messages = [r.getMessage() for r in caplog.records if r.name == "cargoflow.orders"]
+    assert len(messages) == 1
+    assert str(shipment_id) in messages[0]
+    for name in _ASSIGNMENT_FIELDS:
+        assert (name in messages[0]) == (name in fields), name
+
+
+def test_cancel_pending_with_null_assignment_fields_keeps_current_behavior(
+    client, auth_headers, db_session, publish_mock, terminal_state_calls
+):
+    # Control positivo: con los cuatro campos NULL la cancelacion no cambia.
+    vehicle, driver = _make_resources(db_session, "P0")
+    _, active_shipment = _make_order_with_shipment(
+        db_session, OrderStatus.assigned, vehicle=vehicle, driver=driver
+    )
+    order, shipment = _make_order_with_shipment(db_session, OrderStatus.pending)
+    for name in _ASSIGNMENT_FIELDS:
+        assert getattr(shipment, name) is None
+
+    response = _cancel(client, auth_headers, order.id)
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(order.id)
+    assert response.json()["status"] == "cancelled"
+    for obj in (order, shipment, active_shipment, vehicle, driver):
+        db_session.refresh(obj)
+    assert order.status == OrderStatus.cancelled
+    assert shipment.status == OrderStatus.cancelled
+    assert shipment.actual_delivery is not None
+    assert [getattr(shipment, name) for name in _ASSIGNMENT_FIELDS] == [None] * 4
+    # apply_terminal_state() se invoca una sola vez y no toca los recursos de otro Shipment activo
+    assert len(terminal_state_calls) == 1
+    assert active_shipment.status == OrderStatus.assigned
+    assert vehicle.status == VehicleStatus.in_use
+    assert driver.status == DriverStatus.busy
+    publish_mock.assert_called_once_with(shipment.id, OrderStatus.cancelled)
+
+
+@pytest.mark.parametrize("field", _ASSIGNMENT_FIELDS)
+def test_cancel_pending_with_one_assignment_field_returns_500_without_changes(
+    client, auth_headers, db_session, publish_mock, terminal_state_calls, tx_calls, caplog, field
+):
+    order, shipment, vehicle, driver, active_shipment = _make_pending_with_assignment_data(
+        db_session, f"I-{field}", [field]
+    )
+    before = _snapshot(db_session)
+    tx_calls.clear()
+    # el campo inconsistente es exactamente el que se fijo, y los otros tres siguen NULL
+    assert before["shipments"][shipment.id][_SHIPMENT_COLUMNS.index(field)] is not None
+    assert before["shipments"][shipment.id][0] == OrderStatus.pending
+
+    with caplog.at_level("ERROR", logger="cargoflow.orders"):
+        response = _cancel(client, auth_headers, order.id)
+
+    _assert_rejected_without_changes(
+        response, db_session, before, publish_mock, terminal_state_calls, tx_calls, caplog,
+        shipment.id, [field],
+    )
+    # Vehicle y Driver que usa el Shipment activo no se liberan ni se modifican
+    db_session.expire_all()
+    assert vehicle.status == VehicleStatus.in_use
+    assert driver.status == DriverStatus.busy
+    assert active_shipment.status == OrderStatus.assigned
+    assert active_shipment.vehicle_id == vehicle.id and active_shipment.driver_id == driver.id
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        ("vehicle_id", "driver_id"),
+        ("assigned_at", "estimated_delivery"),
+        ("driver_id", "estimated_delivery"),
+        ("vehicle_id", "driver_id", "assigned_at"),
+        _ASSIGNMENT_FIELDS,
+    ],
+    ids=lambda fields: "+".join(fields),
+)
+def test_cancel_pending_with_several_assignment_fields_returns_500_without_changes(
+    client, auth_headers, db_session, publish_mock, terminal_state_calls, tx_calls, caplog, fields
+):
+    order, shipment, vehicle, driver, _ = _make_pending_with_assignment_data(
+        db_session, "M-" + "".join(name[0] for name in fields), list(fields)
+    )
+    before = _snapshot(db_session)
+    tx_calls.clear()
+
+    with caplog.at_level("ERROR", logger="cargoflow.orders"):
+        response = _cancel(client, auth_headers, order.id)
+
+    _assert_rejected_without_changes(
+        response, db_session, before, publish_mock, terminal_state_calls, tx_calls, caplog,
+        shipment.id, list(fields),
+    )
+    db_session.expire_all()
+    assert vehicle.status == VehicleStatus.in_use
+    assert driver.status == DriverStatus.busy
+
+
+def test_cancel_pending_inconsistency_is_not_repaired_and_repeats_the_same_way(
+    client, auth_headers, db_session, publish_mock, terminal_state_calls
+):
+    order, shipment, vehicle, driver, _ = _make_pending_with_assignment_data(
+        db_session, "RP", list(_ASSIGNMENT_FIELDS)
+    )
+    before = _snapshot(db_session)
+
+    first = _cancel(client, auth_headers, order.id)
+    second = _cancel(client, auth_headers, order.id)
+
+    # No se repara automaticamente: la inconsistencia sigue ahi y la cancelacion se rechaza igual.
+    assert first.status_code == 500
+    assert second.status_code == 500
+    assert _snapshot(db_session) == before
+    publish_mock.assert_not_called()
+    assert terminal_state_calls == []
+
+
+def test_cancel_pending_inconsistency_does_not_change_other_responses(
+    client, auth_headers, db_session, publish_mock, terminal_state_calls
+):
+    # La validacion solo ocurre al cancelar: pedir otro status sigue siendo 400, no 500.
+    order, shipment, _, _, _ = _make_pending_with_assignment_data(db_session, "PR", ["vehicle_id"])
+    before = _snapshot(db_session)
+
+    response = client.patch(
+        f"/api/orders/{order.id}/status", json={"status": "assigned"}, headers=auth_headers
+    )
+
+    assert response.status_code == 400
+    assert _snapshot(db_session) == before
+    publish_mock.assert_not_called()
+    assert terminal_state_calls == []
+
+
+@pytest.mark.parametrize("active_status", [OrderStatus.assigned, OrderStatus.in_transit])
+def test_cancel_assigned_or_in_transit_with_assignment_data_is_not_validated(
+    client, auth_headers, db_session, publish_mock, terminal_state_calls, active_status
+):
+    # En assigned / in_transit los cuatro campos SI estan fijados (es lo normal): no hay validacion
+    # de inconsistencia y la cancelacion conserva su comportamiento (libera y publica una vez).
+    vehicle, driver = _make_resources(db_session, f"V-{active_status.value}")
+    order, shipment = _make_order_with_shipment(
+        db_session, active_status, vehicle=vehicle, driver=driver
+    )
+    shipment.assigned_at = datetime(2026, 1, 1, 9, 0, 0)
+    shipment.estimated_delivery = datetime(2026, 1, 1, 13, 0, 0)
+    db_session.commit()
+
+    response = _cancel(client, auth_headers, order.id)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+    for obj in (order, shipment, vehicle, driver):
+        db_session.refresh(obj)
+    assert order.status == OrderStatus.cancelled
+    assert shipment.status == OrderStatus.cancelled
+    assert shipment.actual_delivery is not None
+    assert vehicle.status == VehicleStatus.available
+    assert driver.status == DriverStatus.available
+    assert len(terminal_state_calls) == 1
+    publish_mock.assert_called_once_with(shipment.id, OrderStatus.cancelled)
+
+
 def test_assign_does_not_reassign_cancelled_shipment(client, auth_headers, db_session, monkeypatch):
     # Regresion (solo test, /assign no se modifica): un shipment cancelado no
     # recibe una nueva asignacion aunque haya recursos disponibles.

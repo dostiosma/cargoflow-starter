@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mutations import MUTATIONS, SELECTION_K, TARGET, MutationError, apply_edits  # noqa: E402
+from mutations import MUTATIONS, SELECTION_K, MutationError, apply_edits  # noqa: E402
 
 IGNORE = shutil.ignore_patterns(
     "__pycache__", "*.pyc", ".pytest_cache", ".venv", "venv", ".env", ".env.*", "*.db", "node_modules"
@@ -154,7 +154,7 @@ def main() -> int:
                 continue
 
             copy = make_copy(backend_dir, repo_root, workroot, mutation.id)
-            target = copy / TARGET
+            target = copy / mutation.target
             original = target.read_text(encoding="utf-8")
             try:
                 mutated = apply_edits(original, mutation)
@@ -168,7 +168,7 @@ def main() -> int:
             if hashlib.sha256(original.encode()).digest() == hashlib.sha256(mutated.encode()).digest():
                 raise RuntimeError(f"{mutation.id}: la mutacion no cambio el archivo")
             for line in difflib.unified_diff(
-                original.splitlines(), mutated.splitlines(), f"a/{TARGET}", f"b/{TARGET}", lineterm="", n=1
+                original.splitlines(), mutated.splitlines(), f"a/{mutation.target}", f"b/{mutation.target}", lineterm="", n=1
             ):
                 print("    " + line)
             verify_import_origin(copy, env)

@@ -1,5 +1,6 @@
 import json
 import uuid
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -320,8 +321,11 @@ def test_update_shipment_status_mirrors_order_status(client, auth_headers, db_se
 # ---------------------------------------------------------------------------
 
 
-def _make_shipment(db_session, status_value, order_id=None):
-    """Crea un Order + Shipment en `status_value` (Shipment.order_id es unico: 1 Order = 1 Shipment)."""
+def _make_shipment(db_session, status_value, order_id=None, created_at=None):
+    """Crea un Order + Shipment en `status_value` (Shipment.order_id es unico: 1 Order = 1 Shipment).
+
+    `created_at` es opcional: sin el, la fixture autouse de tests/conftest.py fija uno creciente.
+    """
     order = Order(
         id=order_id or uuid.uuid4(),
         customer_name="Cliente Filtro",
@@ -329,6 +333,7 @@ def _make_shipment(db_session, status_value, order_id=None):
         destination_address="B",
         priority=OrderPriority.normal,
         status=status_value,
+        created_at=created_at,
     )
     db_session.add(order)
     db_session.commit()
@@ -342,12 +347,14 @@ def _make_shipment(db_session, status_value, order_id=None):
 
 
 def test_list_shipments_filter_by_in_transit(client, auth_headers, db_session):
-    # Los in_transit se insertan a proposito fuera de orden para comprobar que el
-    # filtro conserva el order_by(order_id) existente.
+    # Orden de la cola (seccion 7): orders.created_at ASC. Los in_transit se insertan a proposito
+    # en un orden distinto tanto del de order_id como del de insercion, para comprobar que el
+    # filtro conserva el orden por created_at (antes se ordenaba por order_id, un UUID aleatorio).
+    base = datetime(2026, 1, 1, 8, 0, 0)
     in_transit = [
-        _make_shipment(db_session, OrderStatus.in_transit, order_id=uuid.UUID(int=3)),
-        _make_shipment(db_session, OrderStatus.in_transit, order_id=uuid.UUID(int=1)),
-        _make_shipment(db_session, OrderStatus.in_transit, order_id=uuid.UUID(int=2)),
+        _make_shipment(db_session, OrderStatus.in_transit, order_id=uuid.UUID(int=3), created_at=base + timedelta(seconds=2)),
+        _make_shipment(db_session, OrderStatus.in_transit, order_id=uuid.UUID(int=1), created_at=base + timedelta(seconds=3)),
+        _make_shipment(db_session, OrderStatus.in_transit, order_id=uuid.UUID(int=2), created_at=base + timedelta(seconds=1)),
     ]
     for other_status in (OrderStatus.pending, OrderStatus.assigned, OrderStatus.delivered, OrderStatus.cancelled):
         _make_shipment(db_session, other_status)
@@ -358,7 +365,7 @@ def test_list_shipments_filter_by_in_transit(client, auth_headers, db_session):
     body = response.json()
     assert {s["id"] for s in body} == {str(s.id) for s in in_transit}
     assert {s["status"] for s in body} == {"in_transit"}
-    assert [s["order_id"] for s in body] == [str(uuid.UUID(int=n)) for n in (1, 2, 3)]
+    assert [s["order_id"] for s in body] == [str(uuid.UUID(int=n)) for n in (2, 3, 1)]
 
 
 @pytest.mark.parametrize("status_value", ["pending", "assigned", "in_transit", "delivered", "cancelled"])

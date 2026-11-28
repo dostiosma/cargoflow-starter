@@ -1,7 +1,7 @@
 # PostgreSQL desechable para las pruebas de concurrencia
 
-Soporta las pruebas T3-C, T3-D, T3-D-b y T3-E de `POST /api/shipments/{id}/assign` y sus
-mutaciones M1-V, M1-D, M2 y M3 (`backend/tests/pg_concurrency/`). **No toca la base de
+Soporta las pruebas T3-C a T3-J del contrato FIFO estricto (asignar, cancelar y crear pedidos; secciones 6, 7 y 14 del master spec) y sus
+mutaciones M1-V, M1-D, M2, M3, M4, M5, M6 y M7 (`backend/tests/pg_concurrency/`). **No toca la base de
 desarrollo ni `docker-compose.yml`.** Estas pruebas son opt-in: el `pytest` normal las excluye.
 
 ## Uso
@@ -11,7 +11,7 @@ Desde la raíz del repo, con el entorno virtual del backend activo y Docker disp
 ```bash
 python infrastructure/test-db/pg_test_db.py check        # verificaciones previas, sin efectos
 python infrastructure/test-db/pg_test_db.py suite        # unitarias -> contenedor -> suite -> teardown
-python infrastructure/test-db/pg_test_db.py mutations    # unitarias -> contenedor -> línea base + M1-V/M1-D/M2/M3
+python infrastructure/test-db/pg_test_db.py mutations    # unitarias -> contenedor -> línea base + M1-V/M1-D/M2/M3/M4/M5/M6/M7
 python infrastructure/test-db/pg_test_db.py mutations --only M2 M3
 python infrastructure/test-db/pg_test_db.py list         # contenedores de pruebas (solo lectura)
 ```
@@ -66,26 +66,35 @@ seguridad** (enlace simbólico, no es un directorio, otro propietario), inspecci
 
 ## Alcance de las mutaciones
 
-| Mutación | Debe fallar | Código exigido | Controles que deben pasar |
-|---|---|---|---|
-| M1-V (sin SKIP LOCKED en Vehicle) | **T3-E** (principal) y T3-D (respaldo) | `LOSER_GOT_VEHICLE` (T3-E: el perdedor obtiene el vehículo ya reservado) y `LOSER_WRONG_ERROR` (T3-D) | T3-C, T3-D-b, controles positivos y de entorno |
-| M1-D (sin SKIP LOCKED en Driver) | T3-D-b | `LOSER_GOT_DRIVER` | T3-C, T3-D, T3-E, controles |
-| M2 (bloqueo normal) | T3-D, T3-D-b y T3-E | `LOSER_BLOCKED` | T3-C, controles |
-| M3 (sin FOR UPDATE del Shipment) | T3-C | `SHIPMENT_LOCK_MISSING` | T3-D, T3-D-b, T3-E, controles |
+Con el **punto de serialización** de la cola FIFO (`pg_advisory_xact_lock`, `backend/app/fifo.py`), dos asignaciones
+**nunca** compiten entre sí por Vehicle/Driver ni por la misma fila de Shipment: las mutaciones que antes se
+detectaban con dos asignaciones concurrentes (M1-V, M1-D, M2 con T3-D/T3-E y M3 con T3-C) son **equivalentes** en ese
+escenario. Se detectan ahora con operaciones que **no** toman el punto (cancelar, cambiar el estado de un recurso).
+Cada mutación se declara con `must_fail` (prueba y código `[CF-DETECT:…]`) y **todas las demás** pruebas seleccionadas
+deben pasar.
 
-**T3-E** (2 Shipments, 1 Vehicle, 2 Drivers): A queda detenida antes del commit con el vehículo y un
-conductor; B debe terminar sin esperar y recibir 400 por falta de vehículos, sin reservar el segundo
-conductor. Con un solo conductor (T3-D) M1-V solo se notaba por el texto del error; con dos, un Vehicle
-sin bloqueo se traduce en una doble asignación observable en el estado persistido. Cuando B devuelve 200,
-el test comprueba que B obtuvo V1, libera A y espera su resultado, lee el estado persistido final y
-confirma que V1 tiene una doble referencia activa; **solo entonces** emite `[CF-DETECT:LOSER_GOT_VEHICLE]`.
-Si esa doble referencia no aparece, el fallo es `[CF-INFRA:…]` (no cuenta como detección).
+| Mutación | Debe fallar | Código exigido |
+|---|---|---|
+| M1-V (sin SKIP LOCKED en Vehicle) | T3-F: vehículo retenido por otra operación; único vehículo retenido | `RESOURCE_HOLDER_BLOCKED` |
+| M1-D (sin SKIP LOCKED en Driver) | T3-F: conductor retenido por otra operación | `RESOURCE_HOLDER_BLOCKED` |
+| M2 (bloqueo normal) | las tres pruebas de T3-F | `RESOURCE_HOLDER_BLOCKED` |
+| M3 (sin FOR UPDATE del Shipment) | T3-G: cancelación y asignación del **mismo** Shipment | `SHIPMENT_LOCK_MISSING` |
+| M4 (sin punto de serialización en `assign`) | T3-D (todos sus escenarios), T3-E y T3-H (asignación espera una creación) | `POINT_MISSING` |
+| M5 (sin punto en `create_order`) | T3-H: la creación espera al punto; la asignación espera una creación | `POINT_MISSING` |
+| M6 (`now()` en vez de `clock_timestamp()`) | T3-H: `created_at` es el reloj de la sentencia | `CREATED_AT_NOT_STATEMENT_CLOCK` |
+| M7 (`created_at` antes del punto) | T3-H: la creación se encadena tras un máximo futuro confirmado mientras esperaba | `CREATED_AT_BEFORE_POINT` |
 
-**T3-C y M3:** que el hilo de B termine sin quedar bloqueado por A **no** basta para emitir
-`SHIPMENT_LOCK_MISSING`. Solo lo es una segunda asignación efectiva: HTTP 200, `assignment_created`
-true y vehículo y conductor distintos de los que A tiene seleccionados. Cualquier otro resultado de
-una B que terminó sin bloquearse es `[CF-INFRA:…]`. El criterio vive en una función pura
-(`unblocked_second_request_verdict`) con pruebas unitarias en `test_t3c_verdict_unit.py`.
+**T3-D / T3-E** (2 Shipments, A anterior y B posterior): el resultado de B depende de **qué petición adquiere primero
+el punto** y de los recursos, no del orden de envío (matriz en el docstring de `test_t3d_competing_shipments.py`). La
+compuerta retiene a quien adquiere primero (en su commit o en su `rollback()` explícito) y PostgreSQL debe mostrar que
+la otra queda bloqueada **por ella**. La variante `race_stress` registra el orden de adquisición y solo acepta los
+resultados que le corresponden.
+
+**T3-C** (misma asignación dos veces): sigue pasando, pero ya **no** detecta M3 (con el punto, la segunda petición espera
+y relee el estado). **T3-F**: un retenedor externo mantiene `FOR UPDATE` sobre la fila del primer candidato; `assign`
+debe terminar **sin esperar** y saltarla. **T3-G**: la cancelación retiene la fila del Shipment y la asignación del mismo
+Shipment no puede sobrescribirla. **T3-H**: generación de `created_at`. **T3-I**: anomalías (500). **T3-J**: límites de
+tiempo y número fijo de sentencias. `test_migration_0003.py`: la migración `0003` en un esquema propio.
 
 Bajo mutación solo corren las pruebas deterministas (`gated`) y los controles; las de carrera
 (`race_stress`) forman parte de la línea base. Si la línea base no pasa completa, no se ejecuta ninguna mutación.

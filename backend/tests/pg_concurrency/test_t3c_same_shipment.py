@@ -1,5 +1,13 @@
 """T3-C -- dos peticiones concurrentes sobre el MISMO Shipment.
 
+Con el punto de serializacion de la cola FIFO (spec seccion 6), B espera el PUNTO que retiene A
+(antes esperaba la fila del Shipment): sigue siendo "bloqueada POR A" en pg_blocking_pids. Esta
+prueba ya NO detecta la mutacion M3 (sin FOR UPDATE del Shipment): dos asignaciones del mismo
+Shipment quedan serializadas por el punto y la mutacion es equivalente en este escenario. M3 se
+detecta con la carrera cancelacion-asignacion de test_t3g_cancel_vs_assign.py, porque cancelar NO
+toma el punto. La funcion `unblocked_second_request_verdict` se conserva para el caso en que ni el
+punto ni el bloqueo de fila existan.
+
 Prueba determinista (`gated`): la peticion A toma todos sus bloqueos y se detiene
 justo antes del commit; entonces B entra y PostgreSQL debe mostrar que B esta
 bloqueada POR A (pg_blocking_pids). Al liberar A, B relee el estado y responde de

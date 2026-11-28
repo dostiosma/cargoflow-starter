@@ -99,7 +99,10 @@ class Order(Base):
     destination_address = Column(String, nullable=False)
     priority = Column(SAEnum(OrderPriority), nullable=False, default=OrderPriority.normal)
     status = Column(SAEnum(OrderStatus), nullable=False, default=OrderStatus.pending)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    # Lo genera SIEMPRE FastAPI dentro del punto de serializacion de la cola FIFO
+    # (app/fifo.py, seccion 6 del master spec): sin default de Python ni de la base,
+    # para que ninguna via pueda fijarlo antes de adquirir el punto.
+    created_at = Column(DateTime, nullable=False)
 
     shipment = relationship("Shipment", back_populates="order", uselist=False)
 

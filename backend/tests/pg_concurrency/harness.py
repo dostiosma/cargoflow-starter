@@ -1,4 +1,4 @@
-"""Arnes de concurrencia para POST /api/shipments/{id}/assign sobre PostgreSQL real.
+"""Arnes de concurrencia (asignar, cancelar, crear pedidos) sobre PostgreSQL real.
 
 Piezas:
   * Engine de aplicacion (`cf_app`) y engine observador independiente
@@ -6,10 +6,13 @@ Piezas:
     transaccion con las peticiones que vigila.
   * Override de get_db: una Session NUEVA por peticion (identificada por la
     cabecera X-CF-Test-Label), nunca compartida entre peticiones.
-  * Compuerta "pre-commit": InstrumentedSession.commit() espera un Event ANTES de
-    delegar en Session.commit(). El codigo de produccion no se toca: en ese punto
-    la peticion ya tomo todos sus bloqueos FOR UPDATE / SKIP LOCKED y todavia no
-    emitio UPDATE ni COMMIT.
+  * Compuerta "pre-commit": InstrumentedSession.commit() (y rollback(), que es como terminan
+    las salidas tempranas 404/409/500/400 del FIFO) espera un Event ANTES de delegar en
+    Session. El codigo de produccion no se toca: en ese punto la peticion ya tomo el punto de
+    serializacion y todos sus bloqueos de fila y todavia no emitio UPDATE ni COMMIT/ROLLBACK.
+  * Retenedores externos (`ExternalHolder`): conexiones propias que retienen el punto de
+    serializacion o una fila de Vehicle/Driver/Shipment sin pasar por la aplicacion.
+  * Registro del ORDEN DE ADQUISICION del punto de serializacion (`acquisitions`).
   * Sincronizacion por eventos, barreras y EVIDENCIA de PostgreSQL
     (pg_blocking_pids, pg_stat_activity, pg_locks). No se usa sleep() para
     sincronizar; la espera de evidencia es un sondeo acotado con timeout.
@@ -29,7 +32,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import models as _models  # noqa: F401  (registra las tablas en Base.metadata)
+import app.fifo as fifo_module
+import app.routers.orders as orders_module
 import app.routers.shipments as shipments_module
+from app.config import settings
 from app.database import Base, get_db
 from app.main import app as fastapi_app
 
@@ -39,6 +45,7 @@ from .seed import Seeded, seed_scenario
 LABEL_HEADER = "X-CF-Test-Label"
 APP_NAME = "cf_app"
 OBSERVER_NAME = "cf_observer"
+HOLDER_NAME = "cf_holder"
 
 DEFAULT_TIMEOUT = 20.0   # hitos: llegar a la compuerta, resultado de una peticion
 BLOCK_WAIT = 10.0        # ventana para observar bloqueo / fin de la segunda peticion
@@ -50,6 +57,16 @@ THREAD_JOIN_TIMEOUT = 10.0  # plazo para que un hilo cuyo `done` ya se senalo te
 # Hilos de peticion que siguieron vivos tras el join: el teardown del contenedor
 # NO debe ejecutarse si esto no esta vacio (ver conftest.PgContext.finalize).
 LEAKED_THREADS = []
+
+# Limites FIFO de las pruebas (milisegundos). Cotas holgadas: la compuerta retiene una peticion
+# hasta HOLD_TIMEOUT (45 s) con la transaccion abierta (idle in transaction), asi que el limite de
+# inactividad debe superarlo. Las pruebas de la seccion 14 sobre los limites los reducen con
+# monkeypatch (tests/pg_concurrency/test_t3j_limits.py).
+FIFO_TEST_LIMITS_MS = {
+    "fifo_lock_timeout_ms": 60000,
+    "fifo_statement_timeout_ms": 60000,
+    "fifo_idle_in_transaction_timeout_ms": 120000,
+}
 
 _TICK = threading.Event()  # nunca se activa: wait(t) es una espera cronometrada, no un sleep de sincronizacion
 
@@ -99,6 +116,22 @@ def make_app_engine(url):
             "application_name": APP_NAME,
             "connect_timeout": 10,
             # La propia base mata esperas y transacciones abandonadas: red de seguridad.
+            "options": "-c lock_timeout=60000 -c idle_in_transaction_session_timeout=120000",
+        },
+    )
+
+
+def make_holder_engine(url):
+    """Conexiones de los retenedores externos (punto de serializacion / filas), aparte del pool
+    de la aplicacion para no agotarlo. Misma red de seguridad que el engine de la aplicacion."""
+    return sa.create_engine(
+        url,
+        pool_size=6,
+        max_overflow=0,
+        pool_timeout=15,
+        connect_args={
+            "application_name": HOLDER_NAME,
+            "connect_timeout": 10,
             "options": "-c lock_timeout=60000 -c idle_in_transaction_session_timeout=120000",
         },
     )
@@ -225,6 +258,18 @@ class Observer:
         rows = self._rows("SELECT status::text AS status FROM shipments WHERE id = :id", id=str(shipment_id))
         return rows[0]["status"] if rows else None
 
+    def order_created_at(self):
+        """[(order_id, created_at)] ordenado por created_at (instantanea de una sola sentencia)."""
+        rows = self._rows("SELECT id::text AS id, created_at FROM orders ORDER BY created_at, id")
+        return [(r["id"], r["created_at"]) for r in rows]
+
+    def point_is_free(self):
+        """True si nadie retiene el punto de serializacion (lo prueba y lo suelta en la misma sentencia)."""
+        with self.engine.connect() as conn:
+            return bool(conn.execute(
+                sa.text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": fifo_module.FIFO_QUEUE_LOCK_KEY}
+            ).scalar_one())
+
     def blocking_pids(self, pid):
         with self.engine.connect() as conn:
             value = conn.execute(sa.text("SELECT pg_blocking_pids(:pid)"), {"pid": pid}).scalar_one()
@@ -264,12 +309,15 @@ class Observer:
 # Contexto PostgreSQL de la sesion de pytest
 # ---------------------------------------------------------------------------
 class PgContext:
-    def __init__(self, target, token, token_file, app_engine, observer_engine):
+    def __init__(self, target, token, token_file, app_engine, observer_engine, holder_engine=None):
         self.target = target
         self.token = token
         self.token_file = token_file
         self.app_engine = app_engine
         self.observer_engine = observer_engine
+        self.holder_engine = holder_engine if holder_engine is not None else (
+            make_holder_engine(target.url) if target is not None else None
+        )
 
     def verify(self):
         """Valida URL (ya hecha), rol y sentinel ANTES de cualquier operacion destructiva."""
@@ -311,6 +359,8 @@ class PgContext:
             reasons.append(f"no se pudo comprobar el pool de la aplicacion ({type(exc).__name__})")
         self.app_engine.dispose()
         self.observer_engine.dispose()
+        if self.holder_engine is not None:
+            self.holder_engine.dispose()
         if reasons:
             guard.mark_dirty(self.token_file, "; ".join(reasons))
 
@@ -357,14 +407,24 @@ class InstrumentedSession(Session):
 
     plan = None
 
-    def commit(self):
+    def _gate(self):
+        """Retiene la peticion en su PRIMER commit() o rollback() explicito (una sola vez)."""
         plan = self.plan
-        if plan is not None and plan.hold:
+        if plan is not None and plan.hold and not plan.reached_pre_commit.is_set():
             plan.selected = _selected_resources(self)  # antes de set(): visible para quien espera la compuerta
             plan.reached_pre_commit.set()
             if not plan.release.wait(plan.hold_timeout):
                 raise HoldTimeout(f"la compuerta de {plan.label} no se libero en {plan.hold_timeout}s")
+
+    def commit(self):
+        self._gate()
         return super().commit()
+
+    def rollback(self):
+        # Las salidas tempranas del FIFO (404, 200 idempotente, 409, 500, 400) terminan con
+        # db.rollback() explicito: la compuerta tambien puede retenerlas con el punto tomado.
+        self._gate()
+        return super().rollback()
 
 
 @dataclass
@@ -419,6 +479,48 @@ class RequestHandle:
         return self.outcome
 
 
+class ExternalHolder:
+    """Conexion propia con una transaccion abierta que retiene bloqueos SIN pasar por la aplicacion.
+
+    Representa a cualquier operacion que no es una peticion instrumentada: otra instancia de FastAPI
+    colgada con el punto de serializacion, o una operacion que no toma el punto (cancelar, cambiar el
+    estado de un vehiculo o conductor) y retiene una fila. Expone `pid` y `label` como un
+    RequestHandle, de modo que `wait_blocked_or_done(waiter, holder)` funciona con ambos.
+    """
+
+    ROW_TABLES = ("vehicles", "drivers", "shipments", "orders")
+
+    def __init__(self, engine, label):
+        self.label = label
+        self.conn = engine.connect()
+        self.pid = self.conn.execute(sa.text("SELECT pg_backend_pid()")).scalar_one()
+        self.closed = False
+
+    def execute(self, sql, **params):
+        return self.conn.execute(sa.text(sql), params)
+
+    def hold_point(self):
+        """Toma el punto de serializacion (pg_advisory_xact_lock con la clave de la cola)."""
+        self.execute("SELECT pg_advisory_xact_lock(:key)", key=fifo_module.FIFO_QUEUE_LOCK_KEY)
+        return self
+
+    def hold_row(self, table, ident):
+        """FOR UPDATE sobre una fila (sin modificarla): una operacion que NO toma el punto."""
+        if table not in self.ROW_TABLES:
+            raise ValueError(f"tabla no permitida para un retenedor: {table}")
+        self.execute(f"SELECT id FROM {table} WHERE id = :id FOR UPDATE", id=str(ident))
+        return self
+
+    def release(self, *, commit=False):
+        if self.closed:
+            return
+        try:
+            self.conn.commit() if commit else self.conn.rollback()
+        finally:
+            self.conn.close()
+            self.closed = True
+
+
 class EventRecorder:
     """Sustituye a publish_shipment_status_changed: registra y sondea el estado persistido."""
 
@@ -458,8 +560,49 @@ class ConcurrencyHarness:
         self.plans = {}
         self.handles = []
         self.sessionmaker = sessionmaker(bind=pg.app_engine, class_=InstrumentedSession, autoflush=False)
+        self.holders = []
+        self.acquisitions = []   # etiquetas, en el ORDEN en que adquirieron el punto de serializacion
+        self.notices = []        # (order_id, shipment_id) de notify_order_created (tras el commit)
+        self._acquisition_lock = threading.Lock()
         monkeypatch.setattr(shipments_module, "publish_shipment_status_changed", self.events)
+        monkeypatch.setattr(orders_module, "publish_shipment_status_changed", self.events)
+        monkeypatch.setattr(orders_module, "notify_order_created", self._record_notice)
+        for attr, value in FIFO_TEST_LIMITS_MS.items():
+            monkeypatch.setattr(settings, attr, value)
+        self._record_acquisitions(shipments_module, monkeypatch)
+        self._record_acquisitions(orders_module, monkeypatch)
         fastapi_app.dependency_overrides[get_db] = self._override_get_db()
+
+    def _record_notice(self, order_id, shipment_id):
+        with self._acquisition_lock:
+            self.notices.append((str(order_id), str(shipment_id)))
+
+    def _record_acquisitions(self, module, monkeypatch):
+        """Envuelve `acquire_queue_point` del modulo: anota la etiqueta DESPUES de adquirir el punto.
+
+        El anotado ocurre mientras la peticion lo retiene, asi que el orden de la lista es el orden
+        de adquisicion del punto (la siguiente peticion no lo obtiene hasta que esta confirme o
+        revierta). Si una mutacion elimina la llamada, la peticion no aparece en la lista.
+        """
+        original = module.acquire_queue_point
+        harness = self
+
+        def wrapper(db):
+            original(db)
+            plan = getattr(db, "plan", None)
+            with harness._acquisition_lock:
+                harness.acquisitions.append(plan.label if plan is not None else None)
+
+        monkeypatch.setattr(module, "acquire_queue_point", wrapper)
+
+    def new_holder(self, label):
+        holder = ExternalHolder(self.pg.holder_engine, label)
+        self.holders.append(holder)
+        return holder
+
+    def release_holders(self):
+        for holder in getattr(self, "holders", ()):
+            holder.release()
 
     # -- override de get_db: una sesion por peticion ------------------------
     def _override_get_db(self):
@@ -491,7 +634,7 @@ class ConcurrencyHarness:
         """
         return [handle.label for handle in self.handles if not handle.join(timeout)]
 
-    def seed(self, *, shipments, vehicles, drivers) -> Seeded:
+    def seed(self, *, shipments, vehicles, drivers, anomalies=None, created_at_seconds=None) -> Seeded:
         alive = self._join_all(THREAD_JOIN_TIMEOUT)
         if alive:
             LEAKED_THREADS.extend(alive)  # cuarentena: finalize() deja marcador y el contenedor se conserva
@@ -499,23 +642,52 @@ class ConcurrencyHarness:
                 f"[CF-LEAK] hilos de peticion de la iteracion previa siguen vivos tras {THREAD_JOIN_TIMEOUT}s: {alive}",
                 pytrace=False,
             )
+        self.release_holders()
+        getattr(self, "holders", []).clear()
         self.plans.clear()
         self.handles.clear()
         self.events.clear()
+        lock = getattr(self, "_acquisition_lock", None)
+        if lock is not None:
+            with lock:
+                self.acquisitions.clear()
+                self.notices.clear()
         self.pg.reset()
-        seeded = seed_scenario(self.pg.app_engine, shipments=shipments, vehicles=vehicles, drivers=drivers)
+        seeded = seed_scenario(
+            self.pg.app_engine,
+            shipments=shipments,
+            vehicles=vehicles,
+            drivers=drivers,
+            anomalies=anomalies,
+            created_at_seconds=created_at_seconds,
+        )
         self.token = seeded.token
         self.observer.names = seeded.names
         return seeded
 
     def start(self, label, shipment_id, *, hold=False, barrier=None) -> RequestHandle:
+        """POST /api/shipments/{id}/assign."""
+        return self.start_request(label, "POST", f"/api/shipments/{shipment_id}/assign", hold=hold, barrier=barrier)
+
+    def start_cancel(self, label, order_id, *, hold=False, barrier=None) -> RequestHandle:
+        """PATCH /api/orders/{id}/status -> cancelled (NO toma el punto de serializacion)."""
+        return self.start_request(
+            label, "PATCH", f"/api/orders/{order_id}/status",
+            json_body={"status": "cancelled"}, hold=hold, barrier=barrier,
+        )
+
+    def start_create(self, label, *, payload=None, hold=False, barrier=None) -> RequestHandle:
+        """POST /api/orders (toma el punto de serializacion)."""
+        body = payload or {"customer_name": "Cliente", "origin_address": "A", "destination_address": "B"}
+        return self.start_request(label, "POST", "/api/orders", json_body=body, hold=hold, barrier=barrier)
+
+    def start_request(self, label, method, url, *, json_body=None, hold=False, barrier=None) -> RequestHandle:
         if label in self.plans:
             raise ValueError(f"etiqueta repetida: {label}")
         plan = RequestPlan(label=label, hold=hold)
         self.plans[label] = plan
         handle = RequestHandle(label, plan)
         headers = {"Authorization": f"Bearer {self.token}", LABEL_HEADER: label}
-        url = f"/api/shipments/{shipment_id}/assign"
 
         def target():
             started = time.monotonic()
@@ -524,7 +696,7 @@ class ConcurrencyHarness:
                 if barrier is not None:
                     barrier.wait(self.timeout)
                     started = time.monotonic()
-                response = client.post(url, headers=headers)
+                response = client.request(method, url, headers=headers, json=json_body)
                 try:
                     body = response.json()
                 except ValueError:
@@ -622,6 +794,7 @@ class ConcurrencyHarness:
     def shutdown(self):
         for plan in self.plans.values():
             plan.release.set()
+        self.release_holders()
         stuck = self._join_all(JOIN_TIMEOUT)
         fastapi_app.dependency_overrides.pop(get_db, None)
         if stuck:

@@ -13,6 +13,14 @@ class Settings(BaseSettings):
     n8n_webhook_url: str = ""
     n8n_webhook_secret: str = ""
     n8n_api_key: str = ""
+    # FIFO estricto (secciones 6 y 14 del master spec): limites de PostgreSQL que se fijan
+    # para la transaccion que toma el punto de serializacion de la cola, en milisegundos.
+    # NO tienen valor por defecto: los elige el operador (README del backend). Con PostgreSQL,
+    # si falta alguno (o no es > 0) crear pedidos y asignar fallan claramente; nunca caen a
+    # "sin limite". En SQLite (pruebas) no se usan.
+    fifo_lock_timeout_ms: int | None = None
+    fifo_statement_timeout_ms: int | None = None
+    fifo_idle_in_transaction_timeout_ms: int | None = None
 
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False)
 

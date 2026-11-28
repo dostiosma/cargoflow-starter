@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
@@ -6,12 +7,19 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import get_current_user
 from app.events import publish_shipment_status_changed
+from app.fifo import (
+    FIFO_FAILURES,
+    acquire_queue_point,
+    next_order_created_at,
+    to_internal_error,
+)
 from app.models import Order, OrderStatus, Shipment, User
 from app.n8n_client import notify_order_created
 from app.schemas import OrderCreate, OrderOut, OrderStatusUpdate
 from app.shipment_lifecycle import apply_terminal_state
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
+logger = logging.getLogger("cargoflow.orders")
 
 
 @router.post("", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
@@ -21,20 +29,31 @@ def create_order(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    order = Order(
-        customer_name=payload.customer_name,
-        origin_address=payload.origin_address,
-        destination_address=payload.destination_address,
-        priority=payload.priority,
-    )
-    db.add(order)
-    db.flush()  # asigna order.id sin cerrar la transaccion
-    shipment = Shipment(order_id=order.id)  # status=pending por default del modelo
-    db.add(shipment)
-    db.flush()  # asigna shipment.id sin cerrar la transaccion
-    # Se guardan antes del commit: despues del commit los atributos expiran.
-    order_id, shipment_id = order.id, shipment.id
-    db.commit()  # un solo commit: Order y Shipment en la misma transaccion (D1)
+    try:
+        # Punto de serializacion de la cola FIFO (seccion 6 del master spec): lo PRIMERO, antes de
+        # cualquier insercion o bloqueo de fila. created_at se genera despues de adquirirlo, con una
+        # sentencia posterior; con autoflush=False no hay nada pendiente que el calculo adelante.
+        acquire_queue_point(db)
+        created_at = next_order_created_at(db)
+        order = Order(
+            customer_name=payload.customer_name,
+            origin_address=payload.origin_address,
+            destination_address=payload.destination_address,
+            priority=payload.priority,
+            created_at=created_at,
+        )
+        db.add(order)
+        db.flush()  # asigna order.id sin cerrar la transaccion
+        shipment = Shipment(order_id=order.id)  # status=pending por default del modelo
+        db.add(shipment)
+        db.flush()  # asigna shipment.id sin cerrar la transaccion
+        # Se guardan antes del commit: despues del commit los atributos expiran.
+        order_id, shipment_id = order.id, shipment.id
+        db.commit()  # un solo commit: Order y Shipment en la misma transaccion (D1)
+    except FIFO_FAILURES as exc:
+        # Limite agotado, sesion terminada o configuracion FIFO incompleta: rollback, sin pedido y
+        # sin aviso a n8n (el aviso solo se programa tras un commit exitoso), respuesta 500.
+        raise to_internal_error(db, exc, "POST /api/orders") from exc
     db.refresh(order)
     # Aviso a n8n (seccion 9 del master spec). SOLO se programa cuando commit y
     # refresh ya terminaron bien: si cualquiera de los dos lanza, esta linea no se
@@ -73,6 +92,17 @@ CANCELLABLE_SHIPMENT_STATES = {
     OrderStatus.assigned,
     OrderStatus.in_transit,
 }
+
+# Campos que la asignacion fija a la vez (seccion 6 del master spec): un Shipment `pending` debe
+# tenerlos todos nulos. Si no, hay una inconsistencia de datos y cancelarlo liberaria recursos que
+# podrian estar en uso por otro Shipment activo.
+PENDING_ASSIGNMENT_FIELDS = ("vehicle_id", "driver_id", "assigned_at", "estimated_delivery")
+
+# Detalle generico y estable de la respuesta 500 por inconsistencia: no expone ids ni campos
+# (eso va solo al log) y no forma parte del contrato (seccion 7).
+PENDING_ANOMALY_DETAIL = (
+    "Inconsistencia interna de datos en el envio del pedido; requiere investigacion manual"
+)
 
 
 @router.patch("/{order_id}/status", response_model=OrderOut)
@@ -122,6 +152,29 @@ def update_order_status(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"No se puede cancelar un envio en estado {shipment.status.value}",
         )
+
+    # Un Shipment `pending` no debe tener datos de asignacion (seccion 6, «Cancelacion de un
+    # Shipment pending»). Se comprueba con la fila ya bloqueada, ANTES de bloquear el Order y de
+    # invocar apply_terminal_state(): ese metodo liberaria el Vehicle y el Driver referenciados, que
+    # podrian estar en uso por otro Shipment activo. Solo aplica a `pending`: en assigned e
+    # in_transit esos campos son validos y su cancelacion no cambia.
+    if shipment.status == OrderStatus.pending:
+        inconsistent_fields = [
+            name for name in PENDING_ASSIGNMENT_FIELDS if getattr(shipment, name) is not None
+        ]
+        if inconsistent_fields:
+            # No se repara nada: se registra y se revierte (libera el lock del Shipment ya).
+            logger.error(
+                "Inconsistencia al cancelar: el shipment %s esta pending con campos de asignacion "
+                "no nulos: %s. No se modifico nada; requiere investigacion y reparacion manual.",
+                shipment.id,
+                ", ".join(inconsistent_fields),
+            )
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=PENDING_ANOMALY_DETAIL,
+            )
 
     # Segundo lock, siempre despues del Shipment. Vehicle y Driver se bloquean
     # implicitamente con su UPDATE al hacer flush, ya con ambos locks tomados.
