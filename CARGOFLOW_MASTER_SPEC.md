@@ -275,6 +275,24 @@ Los timestamps se almacenan en UTC. El **día operativo** es el día calendario 
 
 Es la definición de "día" del spec: cualquier regla que hable "del día" la referencia en lugar de redefinirla.
 
+### Convención temporal de las columnas `timestamp`
+
+Las columnas de fecha y hora de este modelo (`timestamp` en las tablas anteriores) son `timestamp without time zone`: no guardan zona horaria. Contrato del MVP que el backend debe garantizar. Este documento no afirma que ya esté implementado: su cumplimiento se comprueba con las pruebas de la sección 14.
+- **Escritura.** Cada valor se almacena como UTC sin zona. El backend normaliza antes de persistir: un valor con zona se convierte a UTC y se le quita la zona; un valor sin zona se toma como UTC. La normalización no depende de la zona horaria de la sesión de PostgreSQL ni de la del servidor. Vale para toda columna `timestamp` que la aplicación escribe (por ejemplo `created_at`, `orders.created_at`, `assigned_at`, `estimated_delivery` y `actual_delivery`), incluidos los valores por defecto que genera la aplicación.
+- **Lectura.** Todo valor leído se interpreta como UTC, nunca en la zona local del servidor, del navegador ni de n8n. Un texto de fecha y hora de una respuesta que no trae designador de zona se interpreta como UTC. React, Flutter y n8n deben hacerlo de forma expresa: no deben depender de la interpretación local automática de su plataforma (JavaScript, por ejemplo, trata como hora local una fecha y hora sin zona). La regla vale para toda respuesta que lleve fechas, incluida la ruta del conductor (`GET /api/drivers/{id}/shipments`: `assigned_at`, `estimated_delivery` y `actual_delivery`).
+- **Datos existentes y verificación previa.** Este documento no corrige automáticamente ningún valor ya almacenado. Antes de dar por implantada la convención se verifica la coherencia temporal de los datos existentes en cada base de datos (desarrollo, pruebas y la del entorno de entrega) y se registra el resultado en el README o en la descripción del cambio. La verificación separa tres clases de resultado:
+  1. **Recuentos informativos** (no son anomalías por sí solos). El tipo y la precisión reales de cada columna `timestamp` y la zona horaria de la base de datos (`SHOW TimeZone`; para `orders.created_at` es el registro del paso 1 de la sección 7, «Orden de `GET /api/shipments` — requisito de datos», que aquí se extiende al resto de columnas). Y, por cada columna `timestamp`, cuántas filas tienen un valor posterior al instante de la verificación, expresado en UTC. `estimated_delivery` puede estar legítimamente en el futuro.
+  2. **Inconsistencias temporales reales** (impiden dar por implantada la convención):
+     - un valor posterior al instante de la verificación en `assigned_at`, en `actual_delivery` o en `created_at` de `users`, `vehicles` o `drivers`, porque registran hechos ya ocurridos;
+     - asignación conjunta incumplida: un Shipment con `assigned_at` con valor y `estimated_delivery` nulo, o con `assigned_at` nulo y `estimated_delivery` con valor;
+     - `orders.created_at` posterior a `assigned_at`;
+     - `estimated_delivery` distinto de `assigned_at` más 4 horas (sección 6, «ETA operacional»), cuando ambos existen;
+     - `assigned_at` posterior a `actual_delivery`, cuando ambos existen.
+  3. **Excepciones que la sección 6 ya acepta** («Limitaciones aceptadas del MVP», punto 4): los valores futuros de `orders.created_at` y las inversiones históricas de su orden, y las filas que incumplen `orders.created_at` anterior o igual a `assigned_at` solo porque su `orders.created_at` es futuro. Se registran por separado, no impiden dar por implantada la convención y su tratamiento sigue siendo el que esa limitación define.
+
+  Si hay alguna inconsistencia real, la convención no se da por implantada: no se corrige ningún dato, se reportan las filas afectadas y su tratamiento se decide y se documenta aquí antes de continuar. Una verificación que no se ha ejecutado no cuenta como coherencia verificada.
+- **Serialización de las respuestas (pendiente de definir).** La serialización con zona UTC explícita y uniforme en toda la API, y su prueba de contrato, no están definidas. Mientras no se definan, este documento no afirma que las fechas devueltas lleven el sufijo `Z` ni otro designador de zona, y ninguna prueba lo exige ni lo descarta. Cuando se definan, se definirán a la vez para todos los esquemas que devuelven estas fechas: ningún esquema, incluido `ShipmentListOut`, usa un formato propio distinto del resto.
+
 ### Convención de nombres
 Backend, base de datos y el contrato de API JSON: **snake_case**, siempre. El frontend en React/TypeScript puede usar camelCase en su propio código interno, pero al hablar con la API respeta snake_case tal como está definido en la sección 7 — no hay traducción de campos entre capas. Esto evita el problema de `user_id` / `userId` / `idUser` conviviendo en el mismo sistema.
 
@@ -290,7 +308,7 @@ Backend, base de datos y el contrato de API JSON: **snake_case**, siempre. El fr
 | POST | /api/orders | Crear pedido (crea también su Shipment asociado, misma transacción y dentro del punto de serialización de la cola, sección 6; después del commit se programa el aviso a n8n definido en la sección 9) | React |
 | GET | /api/orders/{id} | Detalle de pedido | React |
 | PATCH | /api/orders/{id}/status | Cancelación administrativa (ver "Máquina de estados operacional", sección 6); un Shipment `pending` con datos de asignación no se cancela y responde 500 (ver «`PATCH /api/orders/{id}/status` — cancelación y orden de resolución», más abajo) | React |
-| GET | /api/shipments | Listar envíos (filtro opcional `?status=`), ordenados por antigüedad del pedido: `orders.created_at` ascendente y, como desempate, `shipments.id` ascendente (es el orden de la cola de pendientes de la sección 6; requisito de datos en «Orden de `GET /api/shipments` — requisito de datos», más abajo). Un usuario driver no puede listar envíos globales; la identidad de servicio de n8n solo puede consultar `status=pending` o `status=in_transit` (sección 10.2) | React, n8n |
+| GET | /api/shipments | Listar envíos (filtro opcional `?status=`), ordenados por antigüedad del pedido: `orders.created_at` ascendente y, como desempate, `shipments.id` ascendente (es el orden de la cola de pendientes de la sección 6; requisito de datos en «Orden de `GET /api/shipments` — requisito de datos», más abajo). Un usuario driver no puede listar envíos globales; la identidad de servicio de n8n solo puede consultar `status=pending` o `status=in_transit` (sección 10.2). Responde `list[ShipmentListOut]`; sus campos y las fechas están en «`GET /api/shipments` — respuesta», más abajo | React, n8n |
 | GET | /api/shipments/{id} | Detalle de envío; un usuario driver solo accede a sus propios envíos (sección 10.2) | React, Flutter |
 | POST | /api/shipments/{id}/assign | Asigna vehículo y conductor disponibles (idempotente; FastAPI decide la selección, n8n no la duplica); solo asigna el siguiente de la cola de pendientes y, si el Shipment no lo es, responde 409 (sección 6); la respuesta incluye `assignment_created` (sección 9); la pueden ejecutar admin y la identidad de servicio de n8n, no un usuario driver (sección 10.2); respuestas y códigos en «`POST /api/shipments/{id}/assign` — autorización y respuestas», más abajo | n8n |
 | PATCH | /api/shipments/{id}/status | Actualizar estado (ej. "entregado") | Flutter |
@@ -329,6 +347,26 @@ El orden por antigüedad presupone que todos los pedidos tienen `orders.created_
 2. **Si el recuento es 0**, `orders.created_at` pasa a ser NOT NULL en la base de datos mediante una migración SQL que se detiene sin modificar nada si encuentra filas con valor nulo. La restricción protege la base de datos frente a cualquier escritura; no obliga al cliente a enviar `created_at`.
 3. **Si el recuento no es 0**, no se implementa el orden ni se impone la restricción. No se inventan, estiman ni sustituyen fechas (ni la fecha actual, ni la de otra tabla, ni un valor por defecto) y los pedidos afectados no se corrigen automáticamente: se detiene el trabajo, se reportan los pedidos afectados y su tratamiento se decide y se documenta aquí antes de continuar.
 4. **Después de la restricción**, un pedido sin `created_at` no puede existir, de modo que este contrato no depende de cómo cada motor de base de datos ordena los valores nulos.
+
+### `GET /api/shipments` — respuesta
+
+La respuesta es `list[ShipmentListOut]`. `ShipmentListOut` es un esquema propio de esta ruta, independiente de `ShipmentOut`: conserva los campos de `ShipmentOut` sin cambios de nombre, de tipo ni de significado y añade estos dos:
+
+| Campo | Origen | Tipo | Notas |
+|---|---|---|---|
+| `assigned_at` | `Shipment.assigned_at` | timestamp \| null | `null` mientras el Shipment no está asignado (sección 6) |
+| `priority` | `Order.priority` | `normal \| high \| critical` | Procede de `Order.priority`, del Order relacionado con el Shipment; no existe ni se añade `priority` en `shipments` (sección 6). No altera el orden de la lista |
+
+`estimated_delivery` (`Shipment.estimated_delivery`, `null` hasta la asignación) se conserva. No se añade ningún otro campo del Order. El orden y el filtro `?status=` no cambian.
+
+**`ShipmentOut` no cambia.** `GET /api/shipments/{id}`, `PATCH /api/shipments/{id}/status` y `PATCH /api/shipments/{id}/risk` siguen devolviendo `ShipmentOut`, y su respuesta no cambia con esta definición. `POST /api/shipments/{id}/assign` y `GET /api/drivers/{id}/shipments` tienen esquemas propios y tampoco cambian.
+
+**Fechas.** `assigned_at`, `estimated_delivery` y `actual_delivery` son instantes UTC según la convención temporal de la sección 6 («Convención temporal de las columnas `timestamp`»). `ShipmentListOut` las serializa igual que `ShipmentOut`: no define un formato propio. React y n8n deben interpretarlas como UTC de forma expresa (sección 6). La serialización UTC explícita está pendiente de definir (sección 6), y este contrato no afirma que el texto de la fecha lleve sufijo `Z` ni otro designador de zona.
+
+**Qué usa cada consumidor.**
+- WF1, Webhook: no consulta esta ruta; recibe `order_id` y `shipment_id` en el aviso de pedido creado (sección 9).
+- WF1, Cron (`?status=pending`): usa únicamente `id` (sección 9).
+- WF2 (`?status=in_transit`): usa únicamente `id`, `assigned_at`, `estimated_delivery` y `priority` (sección 9): son los datos de la fórmula de `delay_risk_score` (sección 6) y el identificador con el que persiste el resultado. No depende de los demás campos. Solo calcula el riesgo de los Shipments que cumplen «Datos válidos para el cálculo de WF2» (sección 9).
 
 ### `POST /api/shipments/{id}/assign` — autorización y respuestas
 
@@ -397,7 +435,7 @@ Respuestas:
 
 | Código | Cuándo |
 |---|---|
-| 200 | Shipment actualizado (`ShipmentOut`) |
+| 200 | Shipment actualizado (`ShipmentOut`, que incluye `delay_risk_score`: `float \| null`). El cuerpo debe devolver el mismo `id` de la ruta y un `delay_risk_score` no nulo que coincida con el enviado, con tolerancia absoluta de 1e-9 |
 | 400 | El Shipment no está en `in_transit` |
 | 401 | Autenticación ausente o inválida, o JWT y API key presentados a la vez (sección 10.4) |
 | 403 | Identidad humana válida: la ruta está reservada a la identidad de servicio de n8n (sección 10.4) |
@@ -498,7 +536,7 @@ Payload cuando `type = "status_changed"`:
 }
 ```
 
-Payload cuando `type = "risk_alert"` (se publica solo cuando `delay_risk_score > 0.7`, sección 6):
+Payload cuando `type = "risk_alert"` (solo se intenta publicar cuando `delay_risk_score > 0.7`, sección 6, después del commit y de forma best-effort: puede no publicarse y, cuando se publica, puede repetirse en ejecuciones sucesivas de WF2, sección 9):
 
 ```json
 {
@@ -529,7 +567,9 @@ React discrimina el `type` recibido antes de interpretarlo, y actualiza el dashb
 
 ---
 
-## 9. Automatización (n8n) — 3 workflows
+## 9. Automatización (n8n)
+
+WF1 y WF2 son los únicos workflows incluidos en el MVP. WF3 está expresamente fuera de su alcance y no forma parte de sus criterios de aceptación.
 
 **WF1 — Asignación automática**
 `Webhook (respuesta mediante Respond to Webhook) → validar credencial y payload → Respond to Webhook: 400 si el payload es inválido, 200 si es válido → solo tras el 200: POST /api/shipments/{id}/assign → registrar resultado`
@@ -539,11 +579,12 @@ El primer disparador es el aviso de pedido creado que FastAPI envía a n8n (subs
 **Registrar resultado (MVP).** Es lo que en este documento se llama «notificar»: no es una notificación externa. WF1 registra en su propia ejecución de n8n el resultado de cada llamada de asignación: el código HTTP y, en una respuesta 200, `assignment_created`, `id`, `vehicle_id` y `driver_id`. Solo un 200 válido con `assignment_created: true` y los datos de asignación esperados se registra como asignación nueva; los demás resultados (sin asignación nueva, falta de recursos, rechazo por la cola FIFO, anomalía, fallo, resultado incierto, error de contrato y resultado inesperado) se registran según la tabla de la subsección «Recuperación de asignaciones pendientes (Cron de WF1)». El spec no define canal, destinatario ni plantilla de notificación externa, y el Order no guarda datos de contacto del cliente (sección 6); un canal externo es una decisión futura que se documenta aquí antes de implementarse. El registro de n8n es un registro operativo, no una auditoría persistente (subsección «Registro de ejecuciones de n8n y conservación») ni la fuente de verdad: lo es el Shipment en FastAPI. FastAPI sigue siendo responsable de publicar `status_changed` (sección 8) después del commit de la asignación; n8n nunca publica eventos y no existe un endpoint que se lo permita.
 
 **WF2 — Riesgo de retraso**
-`Cron cada 15 min → GET /api/shipments?status=in_transit → n8n calcula delay_risk_score → PATCH /api/shipments/{id}/risk → FastAPI persiste, confirma (commit) y publica el evento risk_alert si delay_risk_score > 0.7 (sección 8) — n8n nunca publica el evento directamente`
+`Cron cada 15 min → GET /api/shipments?status=in_transit → n8n calcula delay_risk_score → PATCH /api/shipments/{id}/risk → FastAPI persiste, confirma (commit) y, si delay_risk_score > 0.7, intenta publicar el evento risk_alert después del commit, de forma best-effort (sección 8) — n8n nunca publica el evento directamente`
+De cada elemento de la lista, WF2 usa únicamente `id`, `assigned_at`, `estimated_delivery` y `priority` (sección 7, «`GET /api/shipments` — respuesta»). Solo calcula el riesgo de los Shipments con datos válidos («Datos válidos para el cálculo de WF2», más abajo) y debe interpretar las fechas expresamente como UTC (sección 6), sin depender de la zona horaria local de n8n. Su política ante los errores de FastAPI está en «Errores de FastAPI en WF2», más abajo.
 
 **WF3 — Reporte diario** *(inactivo y fuera del MVP)*
 `Cron 18:00 → GET /api/reports/daily → armar resumen → enviar por email`
-WF3 permanece inactivo y fuera del MVP hasta que se cumplan las tres condiciones siguientes: (1) `GET /api/reports/daily` está implementado en FastAPI; (2) se define su autenticación y autorización; y (3) se documenta qué identidad puede utilizarlo (la sección 10.2 no autoriza hoy a la identidad de servicio de n8n a usar esta ruta). Hasta entonces WF3 no se implementa, importa, activa ni ejecuta como workflow operativo, no se exporta («Exportaciones de workflows y configuración inicial de n8n») y no forma parte de la Definition of Done del MVP.
+Su implementación, si se aborda más adelante, requiere antes que se cumplan las tres condiciones siguientes: (1) `GET /api/reports/daily` está implementado en FastAPI; (2) se define su autenticación y autorización; y (3) se documenta qué identidad puede utilizarlo (la sección 10.2 no autoriza hoy a la identidad de servicio de n8n a usar esta ruta). Mientras tanto WF3 no se implementa, importa, activa ni ejecuta como workflow operativo y no se exporta («Exportaciones de workflows y configuración inicial de n8n»).
 
 ### Aviso de pedido creado (FastAPI → n8n)
 
@@ -603,7 +644,7 @@ FastAPI registra las respuestas no 2xx en su log («Entrega (MVP)»); ante un 40
 Un Shipment sigue en `pending` cuando el aviso no llega, cuando WF1 rechaza el aviso por un payload inválido, cuando `POST /api/shipments/{id}/assign` responde 400 por falta de recursos o cuando responde 409 porque el Shipment no es el siguiente de la cola. Si la llamada de asignación termina en 404, 5xx, timeout o error de comunicación, el spec no da por supuesto que el Shipment siga `pending` (clasificación más abajo). El Cron de WF1 reintenta las asignaciones pendientes y es el único mecanismo de recuperación del MVP; el aviso de pedido creado sigue siendo best-effort.
 
 - **Frecuencia.** Cada 5 minutos. Es la configuración inicial del MVP, no un SLA: no promete un tiempo máximo entre la creación del pedido y su asignación.
-- **Consulta.** `GET /api/shipments?status=pending` con `X-N8N-API-Key`. Es la única consulta del Cron: no lista vehículos ni conductores y no elige recursos (FastAPI decide, sección 7). La respuesta no tiene paginación ni límite: el Cron procesa la lista completa y solo usa `id`. Si la consulta falla (respuesta distinta de 200, timeout o error de comunicación) o el 200 no es una lista JSON de objetos con `id` (UUID válido), la pasada termina (la estructura inválida se registra como error de contrato) y se reintenta en la siguiente ejecución. El spec no define más campos de cada elemento de la lista y el Cron no depende de ellos, incluido `order_id`: si el Cron necesitara contrastarlo, la consulta tendría que garantizarlo y se documentaría antes en la sección 7.
+- **Consulta.** `GET /api/shipments?status=pending` con `X-N8N-API-Key`. Es la única consulta del Cron: no lista vehículos ni conductores y no elige recursos (FastAPI decide, sección 7). La respuesta no tiene paginación ni límite: el Cron procesa la lista completa y solo usa `id`. Si la consulta falla (respuesta distinta de 200, timeout o error de comunicación) o el 200 no es una lista JSON de objetos con `id` (UUID válido), la pasada termina (la estructura inválida se registra como error de contrato) y se reintenta en la siguiente ejecución. Solo usa `id` (sección 7, «`GET /api/shipments` — respuesta»): no depende de ningún otro campo de cada elemento, incluido `order_id`; si el Cron necesitara contrastarlo, la consulta tendría que garantizarlo y se documentaría antes en la sección 7.
 - **Orden.** FastAPI devuelve los pendientes por antigüedad del pedido: `orders.created_at` ascendente y, como desempate, `shipments.id` ascendente (sección 7, sujeto a su requisito de datos). FastAPI impone ese orden en cada asignación (sección 6): el Cron los procesa en ese orden y de forma secuencial, no lo reimplementa y no decide cuál es el siguiente.
 - **Asignación.** Por cada Shipment, `POST /api/shipments/{id}/assign` con `X-N8N-API-Key`, y registra el resultado. La lógica del Cron decide únicamente con el código HTTP y con `assignment_created`; nunca con `message`. Con `assignment_created: false` no hace nada más: otro proceso ya lo asignó o el Shipment dejó de estar `pending`.
 - **Resultado de cada llamada de asignación.** Cada llamada a `POST /api/shipments/{id}/assign` se clasifica así, y el resultado se registra en la ejecución de n8n (registro operativo, no una notificación externa ni una auditoría persistente):
@@ -633,11 +674,58 @@ Un Shipment sigue en `pending` cuando el aviso no llega, cuando WF1 rechaza el a
 - **Concurrencia.** El Webhook y el Cron, o dos ejecuciones del Cron, pueden coincidir sobre el mismo Shipment. FastAPI serializa cada asignación con el punto de serialización de la cola y el bloqueo del Shipment (sección 6), así que solo una petición recibe `assignment_created: true`. n8n no añade bloqueos ni coordinación propios.
 - **Reintentos.** WF1 no reintenta automáticamente la llamada de asignación (tampoco tras un 409 o un resultado inesperado): el reintento es la siguiente pasada del Cron, que no guarda una lista de fallos y consulta únicamente los Shipments que sigan `pending`.
 
-### Prototipo parcial de WF2 existente en la instancia
+### Datos válidos para el cálculo de WF2
 
-El workflow que existe hoy en la instancia de n8n es un prototipo parcial. No es el WF2 de esta sección y no se declara, exporta ni versiona como WF2. Se mantiene separado del WF2 final hasta que se audite.
+WF2 solo calcula el riesgo de un Shipment cuando se cumplen todas estas condiciones:
 
-**Auditoría.** Antes de decidir si el prototipo se completa o se reemplaza, se audita contra este documento. El resultado, con el estado de cada criterio (cumple, cumple en parte o no cumple) y las diferencias encontradas, se registra en el README de `automation/`. Criterios:
+1. `assigned_at` y `estimated_delivery` tienen valor (no son nulos) y pueden interpretarse como fecha y hora UTC (sección 6, «Convención temporal de las columnas `timestamp`»).
+2. `estimated_delivery` es posterior a `assigned_at`.
+3. `assigned_at` no es posterior al instante de referencia de la pasada (párrafo «Reloj», más abajo).
+4. `priority` pertenece a `normal`, `high` o `critical` (sección 6).
+
+Ante un Shipment que incumple alguna condición, WF2 registra el resultado en su ejecución de n8n (el id del Shipment y la condición incumplida: registro operativo, no una notificación externa ni una auditoría persistente), no envía `PATCH /api/shipments/{id}/risk` para ese Shipment y continúa con los demás. No estima ni sustituye ninguna fecha ni prioridad, y no modifica el `delay_risk_score` que ese Shipment ya tenga almacenado.
+
+**Reloj.** Al comienzo de cada ejecución, WF2 captura un único instante UTC (el instante de referencia) y lo usa en todos los cálculos de esa pasada: el tiempo transcurrido de la fórmula (sección 6) y la condición 3. No vuelve a leer el reloj durante la pasada. Un `assigned_at` igual al instante de referencia es válido; uno posterior no lo es. En el MVP no se aplica ninguna tolerancia de reloj.
+
+### Errores de FastAPI en WF2
+
+WF2 registra cada resultado de esta subsección en su ejecución de n8n (registro operativo; incluye el id del Shipment y el código HTTP cuando existen). «Detener» significa terminar la ejecución sin procesar más Shipments; la siguiente ejecución del Cron (cada 15 minutos) vuelve a calcular desde la consulta. WF2 no reintenta ninguna llamada dentro de una misma pasada.
+
+**Consulta (`GET /api/shipments?status=in_transit`).** WF2 valida la lista completa (cuerpo, `id` y propiedades exigidas de todos los elementos) antes de enviar el primer `PATCH`, de modo que un error de contrato no deja una pasada a medias. Las propiedades exigidas son `assigned_at`, `estimated_delivery` y `priority` (sección 7, «`GET /api/shipments` — respuesta»).
+
+| Resultado | Acción |
+|---|---|
+| Respuesta distinta de 200 (incluidos 401, 403, 503 y 5xx), timeout o error de comunicación | Registra y detiene. |
+| 200 cuyo cuerpo no es una lista JSON de objetos | Error de contrato: registra y detiene. |
+| Un elemento sin `id` o con un `id` que no es un UUID válido | Error de contrato: registra y detiene. |
+| Un elemento al que le falta una propiedad exigida (la clave no está en el objeto) | Error de contrato: registra y detiene. |
+| `assigned_at` o `estimated_delivery` presente pero nulo o inválido | Registra el Shipment y la condición incumplida, omite el Shipment y continúa («Datos válidos para el cálculo de WF2»). |
+| `priority` presente pero nula o inválida | Registra la anomalía, omite el Shipment y continúa. |
+
+**Actualización individual (`PATCH /api/shipments/{id}/risk`).**
+
+| Resultado | Acción |
+|---|---|
+| 200 con un objeto JSON cuyo `id` es el del Shipment solicitado y cuyo `delay_risk_score` no es nulo y coincide con el enviado (diferencia absoluta menor o igual que 1e-9) | Éxito: registra el riesgo actualizado y continúa. |
+| 200 sin un objeto JSON, con un `id` distinto del solicitado o con un `delay_risk_score` nulo o que difiere del enviado en más de 1e-9 | Error de contrato: registra y detiene. |
+| 400 (documentado: el Shipment ya no está en `in_transit`) | Registra y continúa; no es una anomalía de datos. |
+| 404 (Shipment inexistente) | Registra y continúa. |
+| 422 (body inválido o `delay_risk_score` fuera de 0–1) | Error de contrato: registra y detiene. |
+| 401, 403 o 503 | Registra y detiene. |
+| Timeout, error de comunicación o respuesta 5xx distinta de 503 | Registra un resultado incierto y detiene; no se reintenta en esa pasada. WF2 no asume que el score quedó persistido ni que no. |
+| Cualquier otro código | Registra un resultado inesperado y detiene. |
+
+**Alertas repetidas (comportamiento conocido del MVP).** Tras confirmar (commit) un `PATCH` con `delay_risk_score > 0.7`, FastAPI intenta publicar un evento `risk_alert` (sección 8); la publicación es best-effort, de modo que ese intento puede no llegar a publicar el evento. Cuando la publicación tiene éxito, ejecuciones sucesivas pueden repetir el `risk_alert` de un mismo Shipment, porque WF2 envía un `PATCH` por cada Shipment válido en cada pasada. Es un comportamiento conocido del MVP. La deduplicación no forma parte del MVP y queda como mejora posterior; este documento no define ninguna.
+
+**Comprobación pendiente.** Auditar el consumidor React para verificar que los `risk_alert` repetidos no se conviertan en notificaciones acumulativas incorrectas.
+
+### Prototipo parcial de WF2
+
+La instancia de n8n comprobada es la versión 2.34.4. La comprobación realizada informó cero workflows procesados. Este resultado no permite determinar cuántos workflows están configurados o activos. El estado de cualquier posible prototipo de WF2 permanece sin verificar.
+
+Todo workflow que se presente como prototipo de WF2 (en una instancia o en una copia) no es el WF2 de esta sección y no se declara, exporta ni versiona como WF2. Se mantiene separado del WF2 final hasta que se audite.
+
+**Auditoría.** Antes de decidir si ese prototipo se completa o se reemplaza, se audita contra este documento. El resultado, con el estado de cada criterio (cumple, cumple en parte o no cumple) y las diferencias encontradas, se registra en el README de `automation/`. Criterios:
 
 | Criterio | Fuente |
 |---|---|
@@ -649,11 +737,11 @@ El workflow que existe hoy en la instancia de n8n es un prototipo parcial. No es
 | Usa únicamente las rutas autorizadas a la identidad de servicio | Sección 10.2 |
 | Las credenciales están en el sistema de credenciales de n8n y no en nodos ni parámetros | Sección 10.3 |
 
-**Resultado.** Tras la auditoría, el prototipo se completa o se reemplaza. La exportación de WF2 se versiona solo cuando el workflow cumple el contrato completo de esta sección y supera la comprobación de credenciales de «Exportaciones de workflows y configuración inicial de n8n». Mientras tanto, el prototipo no cuenta como WF2 en la Definition of Done. Si se conserva una copia del prototipo para la auditoría, se identifica expresamente como prototipo, no ocupa el lugar de la exportación de WF2 y cumple las mismas reglas sobre credenciales.
+**Resultado.** Tras la auditoría, ese prototipo se completa o se reemplaza. La exportación de WF2 se versiona solo cuando el workflow cumple el contrato completo de esta sección y supera la comprobación de credenciales de «Exportaciones de workflows y configuración inicial de n8n». Mientras tanto, un prototipo no cuenta como WF2 en la Definition of Done. Si se conserva una copia del prototipo para la auditoría, se identifica expresamente como prototipo, no ocupa el lugar de la exportación de WF2 y cumple las mismas reglas sobre credenciales.
 
 ### Exportaciones de workflows y configuración inicial de n8n
 
-Los workflows finales se versionan como exportaciones JSON de n8n en el directorio `automation/` del repositorio, una por workflow (WF1 y WF2). El prototipo parcial de WF2 no se exporta como WF2 («Prototipo parcial de WF2 existente en la instancia») y WF3 no se exporta ni se importa mientras permanezca inactivo («WF3 — Reporte diario»). La exportación es la referencia versionada de cada workflow: todo cambio hecho en n8n se vuelve a exportar y se versiona.
+Los workflows finales se versionan como exportaciones JSON de n8n en el directorio `automation/` del repositorio, una por workflow (WF1 y WF2). Un prototipo parcial de WF2 no se exporta como WF2 («Prototipo parcial de WF2») y WF3 no se exporta ni se importa mientras permanezca inactivo («WF3 — Reporte diario»). La exportación es la referencia versionada de cada workflow: todo cambio hecho en n8n se vuelve a exportar y se versiona.
 
 Las exportaciones no contienen secretos ni valores de credenciales. Las credenciales se almacenan en el sistema de credenciales de n8n (sección 10.3) y las exportaciones solo las referencian. Antes de versionar una exportación se comprueba que ningún nodo, cabecera ni parámetro contiene el valor de `N8N_WEBHOOK_SECRET` ni el de `N8N_API_KEY`.
 
@@ -823,7 +911,7 @@ En sentido inverso, dentro de `docker compose` n8n alcanza a FastAPI por el nomb
 | 2 | Frontend: dashboard consumiendo el backend real |
 | 3 | Flutter: login + ruta del día + actualizar estado |
 | 4 | Node.js (WebSocket) + n8n (WF1 y WF2) |
-| 5 | Tests, README, demo de 3 minutos; WF3 solo si antes se cumplen las condiciones de la sección 9 y alcanza el tiempo |
+| 5 | Tests, README, demo de 3 minutos |
 
 La duración de cada sprint depende de las horas por semana disponibles — no hay una fecha fija todavía.
 
@@ -835,6 +923,23 @@ La duración de cada sprint depende de las horas por semana disponibles — no h
 - Las rutas con identidad de servicio (`GET /api/shipments`, `POST /api/shipments/{id}/assign` y `PATCH /api/shipments/{id}/risk`) tienen una prueba por cada fila de la matriz de la sección 10.4 que les corresponde, incluidos credencial ausente, inválida, ambigua (JWT y API key a la vez) y `N8N_API_KEY` sin configurar (503). Una ruta humana representativa prueba que la API key se ignora, con y sin JWT. `GET /api/shipments` con la identidad de servicio, sin `status` o con `assigned`, `delivered` o `cancelled`, responde 403. `POST /api/shipments/{id}/assign` la ejecuta un admin y un usuario driver recibe 403. Ninguna prueba depende del orden de 422 respecto de 401 o 403.
 - Un usuario driver solo puede consultar sus propios envíos y no puede listar envíos globales, con pruebas de: `GET /api/shipments`, con y sin `status`, responde 403; `GET /api/shipments/{id}` de un envío propio responde 200, y de un envío de otro conductor o inexistente responde 403; `GET /api/drivers/{id}/shipments` del propio conductor responde 200 solo con sus envíos, y de otro conductor, exista o no, responde 403; un usuario driver sin Driver asociado no puede consultar ningún envío (403); y ninguna respuesta a un driver contiene envíos de otro conductor.
 - `GET /api/shipments` tiene pruebas del orden `orders.created_at` ascendente con desempate por `shipments.id` ascendente, con valores de `created_at` explícitos y con y sin filtro `status`. Antes de implementarlo se verificó en cada base de datos que no hay pedidos con `created_at` nulo, con el recuento registrado (sección 7).
+- La respuesta de `GET /api/shipments` (sección 7) tiene pruebas de: es `list[ShipmentListOut]` y cada elemento conserva los campos de `ShipmentOut` e incluye `assigned_at` (igual a `Shipment.assigned_at` y `null` en un Shipment `pending`) y `priority` (igual a `Order.priority` del Order relacionado); con `status=in_transit` cada elemento trae `id`, `assigned_at`, `estimated_delivery` y `priority`; con una fecha almacenada conocida, el valor devuelto, interpretado como UTC, es el almacenado, sin desplazamiento de zona, y el texto de cada fecha de la lista es igual al que devuelve `ShipmentOut` para el mismo valor; el orden y el filtro `?status=` no cambian; y la respuesta de `GET /api/shipments/{id}`, `PATCH /api/shipments/{id}/status` y `PATCH /api/shipments/{id}/risk` sigue siendo `ShipmentOut`, sin `priority` y sin los campos que `ShipmentListOut` añade. Mientras no se defina la serialización UTC con zona explícita, ninguna prueba exige ni descarta un sufijo `Z` ni otro designador de zona; la prueba de contrato de esa serialización se añade al definirla.
+- La convención temporal de las columnas `timestamp` (sección 6) tiene pruebas contra un PostgreSQL desechable de que cada columna que la aplicación escribe (`created_at`, `orders.created_at`, `assigned_at`, `estimated_delivery` y `actual_delivery`) se almacena como UTC sin zona: con la zona de la sesión de PostgreSQL en UTC y con ella en otra zona (por ejemplo `America/Bogota`), la lectura del valor con SQL directo da la misma fecha y hora UTC; un valor con zona distinta de UTC se convierte a UTC antes de guardarse; y un valor leído por la API, interpretado como UTC, coincide con el almacenado. Mientras estas pruebas no se hayan ejecutado, la convención no se da por implementada. Las pruebas en SQLite complementan, no sustituyen.
+- La interpretación de fechas por los consumidores (sección 6, «Convención temporal de las columnas `timestamp`») se comprueba en React, Flutter y n8n, ejecutando la comprobación con la zona horaria local del entorno de ejecución distinta de UTC (por ejemplo `America/Bogota`): un texto de fecha y hora sin designador de zona se interpreta como UTC, no como hora local, y da el mismo instante que el mismo texto con designador UTC. En React, la comprobación cubre todo el código que interprete o muestre las fechas de `GET /api/shipments`; en Flutter, el de las fechas de `GET /api/drivers/{id}/shipments` (`assigned_at`, `estimated_delivery` y `actual_delivery`); en n8n, la lógica de WF2, y se repite con la zona horaria de la instancia de n8n distinta de UTC. Las tres comprobaciones aplican la misma convención de la sección 6. Ninguna se da por cumplida mientras no se haya ejecutado y su resultado esté registrado.
+- Antes de dar por implantada la convención temporal (sección 6) se registra, para cada base de datos, el resultado de la verificación previa de datos existentes, con los recuentos informativos, las inconsistencias reales y las excepciones aceptadas por separado. Una inconsistencia real detiene la implantación; los recuentos y las excepciones aceptadas se registran y no la detienen. No se corrigen datos automáticamente.
+- La respuesta 200 de `PATCH /api/shipments/{id}/risk` (sección 7) tiene pruebas de que el cuerpo devuelve el mismo `id` de la ruta y un `delay_risk_score` no nulo que coincide con el enviado, con tolerancia absoluta de 1e-9, para los valores 0.0, 0.1, 0.7 y 1.0, y de que el valor devuelto es el persistido, releído de la base de datos. Ninguna se da por cumplida mientras no se haya ejecutado y su resultado esté registrado.
+- WF2 (sección 9) tiene pruebas en dos niveles que no se confunden, y ninguno se da por cumplido mientras no se haya ejecutado y su resultado esté registrado:
+  - **Lógica aislada** (la lógica de validación y cálculo de WF2 ejecutada fuera de n8n y de FastAPI, con entradas y reloj fijos). La fórmula de la sección 6, con `tiempo_estimado` de 4 horas, da estos resultados (se comparan con tolerancia absoluta de 1e-9):
+
+    | Tiempo transcurrido | `normal` | `high` | `critical` |
+    |---|---|---|---|
+    | 0 h | 0.0 | 0.0 | 0.2 |
+    | 2 h | 0.4 | 0.4 | 0.6 |
+    | 4 h | 0.8 | 0.8 | 1.0 |
+    | 6 h | 1.0 | 1.0 | 1.0 |
+
+    A las 6 horas las tres prioridades alcanzan 1.0 porque se aplica `min(1.0, …)`. Ningún score queda fuera de 0–1 y 0 y 1 son resultados válidos. Cada condición de «Datos válidos para el cálculo de WF2» se rechaza por separado (fecha nula, fecha no interpretable, `estimated_delivery` igual o anterior a `assigned_at`, `assigned_at` posterior al instante de referencia, `priority` nula o fuera del conjunto), y un `assigned_at` igual al instante de referencia se acepta. El instante de referencia se captura una vez por pasada y no cambia aunque el reloj avance durante ella. Un Shipment inválido se omite y los demás de la misma lista se procesan. Cada fila de las tablas de «Errores de FastAPI en WF2» se prueba con respuestas simuladas: la acción (omitir y continuar, o detener), el registro con el id y el código cuando existen, que tras detener no se envía ningún `PATCH` más, que no hay reintentos y que la lista completa se valida antes del primer `PATCH`. Para el 200 del `PATCH` se prueban un `id` distinto, un `delay_risk_score` nulo, uno que difiere del enviado en más de 1e-9 (error de contrato) y uno que difiere en 1e-9 o menos (éxito).
+  - **Integración** (el workflow WF2 importado en un n8n real, con FastAPI real y un PostgreSQL desechable, con Shipments `in_transit` sembrados): cada Shipment válido recibe un `PATCH /api/shipments/{id}/risk` con el score esperado y su respuesta 200 devuelve el mismo `id` y ese score; cada Shipment que incumple una condición que la base de datos y FastAPI permitan sembrar no recibe ningún PATCH, queda registrado en la ejecución de n8n con su id y la condición incumplida y conserva su `delay_risk_score`; y los demás Shipments de la misma pasada sí se procesan. Además se prueban, de las filas de «Errores de FastAPI en WF2», las que FastAPI real permita provocar.
 - La migración que establece `orders.created_at` como NOT NULL sigue el procedimiento de migraciones SQL manuales que ya existe en el proyecto: un archivo numerado en `backend/migrations/`, con la guarda que aborta la transacción sin modificar datos, aplicado a mano con `psql -v ON_ERROR_STOP=1`. No se introduce Alembic ni otro framework de migraciones. Esa migración real se prueba contra un PostgreSQL desechable (por ejemplo, reutilizando el aislamiento del harness PostgreSQL que ya existe en `backend/tests/pg_concurrency/`), con el archivo SQL aplicado tal cual, y las pruebas verifican: (1) con una tabla `orders` sin filas con `created_at` nulo, la migración se completa, los datos no cambian y la columna queda NOT NULL; (2) con al menos una fila con `created_at` nulo, la migración se detiene con error sin modificar ningún dato: todas las filas, incluidas las nulas, quedan idénticas y la columna sigue admitiendo NULL; (3) una vez aplicada la restricción, un INSERT y un UPDATE con SQL directo que ponen `created_at` en NULL son rechazados por la base de datos con un error de integridad (violación de NOT NULL), sin depender de que el cliente o el ORM proporcione `created_at`. Las pruebas en SQLite pueden usarse como complemento, pero no sustituyen la validación en PostgreSQL.
 - La garantía FIFO de extremo a extremo (sección 6) se demuestra contra un PostgreSQL desechable, bajo READ COMMITTED (la prueba comprueba `SHOW transaction_isolation` en la conexión usada), con las pruebas siguientes. Ninguna impone un resultado HTTP que la garantía no exige:
   - Invariante con un Shipment anterior (A) y uno posterior (B) pendientes y dos asignaciones concurrentes: nunca queda B asignado mientras A sigue `pending`. El resultado de B depende de qué petición adquiere primero el punto de serialización y de los recursos disponibles, no del orden en que las peticiones se envían ni llegan al servidor. «Disponible» significa vehículo con `status = available` y conductor con `status = available`, sin bloqueo de fila de otra transacción, y cada escenario fija los recursos de antemano:
@@ -856,7 +961,7 @@ La duración de cada sprint depende de las horas por semana disponibles — no h
   - Las pruebas en SQLite solo complementan la lógica de posición, de 409 y de inconsistencia, no la concurrencia.
 - La cancelación de un Shipment `pending` con datos de asignación (sección 6) tiene pruebas de: la cancelación normal con los cuatro campos nulos (200, estado terminal, un evento); cada uno de `vehicle_id`, `driver_id`, `assigned_at` y `estimated_delivery` no nulo por separado y varias combinaciones, incluidos los cuatro a la vez, con respuesta 500; que tras el rechazo Order, Shipment (incluidos sus cuatro campos), Vehicle y Driver permanecen idénticos, con el vehículo y el conductor de otro Shipment activo todavía `in_use` y `busy`; que se revierte la transacción sin commit, no se publica ningún evento y no se invoca el estado terminal; que el log incluye el id del Shipment y exactamente los campos no nulos; que no se repara nada (una segunda petición responde igual); que pedir otro `status` sigue siendo 400; y que la cancelación desde `assigned` e `in_transit`, con los cuatro campos fijados, conserva su comportamiento (200, recursos liberados, un evento).
 - WF1 (sección 9) se demuestra contra FastAPI real, con pruebas de: el Webhook rechaza un aviso sin `X-Webhook-Secret` válido sin llamar a FastAPI; responde 400 mediante Respond to Webhook y no llama a FastAPI ante un payload incompleto (sin `order_id`, sin `shipment_id`, cuerpo vacío o no JSON), ante un payload con campos adicionales (por ejemplo `event` u otro campo desconocido) y ante un `order_id` o `shipment_id` con UUID inválido (texto que no es UUID, longitud incorrecta, caracteres no hexadecimales, `null` o un número); con un payload válido responde 200 y la asignación continúa después de responder, también cuando tarda más que el timeout del aviso; solo llama a `POST /api/shipments/{id}/assign` con el `shipment_id` recibido; registra una asignación nueva solo cuando `assignment_created` es `true`; ante un 400 el Shipment sigue `pending` y el Cron lo recupera; ante un 404, un 5xx distinto de 503 y un timeout o error de comunicación registra respectivamente resultado inexistente, fallo y resultado incierto, no registra asignación nueva, no reintenta y continúa con el siguiente Shipment, y la pasada siguiente consulta solo `status=pending` y no reintenta un Shipment que ya no lo esté (por ejemplo, uno que FastAPI asignó antes de un timeout, o cuya transacción PostgreSQL confirmó y cuya respuesta HTTP no llegó a n8n), y si el Shipment que falló sigue `pending` el siguiente recibe 409; ante un 409 el Webhook no reintenta, no registra asignación nueva y finaliza, y el Cron registra el rechazo por la cola FIFO, detiene la pasada, no continúa con la lista anterior y no reintenta de inmediato, y la ejecución siguiente consulta de nuevo la cola; ante un código HTTP no contemplado (por ejemplo 201, 302, 405, 422 o 429) el Cron registra un resultado inesperado, detiene la pasada, no lo interpreta como éxito y no reintenta de inmediato; ante un 200 con estructura inválida, campos obligatorios ausentes o de tipo incorrecto, un `id` distinto del `shipment_id` solicitado, un `order_id` distinto del recibido en el aviso (solo en el Webhook, que es el flujo que lo conoce; el Cron no lo contrasta), `assignment_created: true` sin `status: assigned` o sin `vehicle_id` y `driver_id` no nulos, o `assignment_created: false` con `status: pending`, registra un error de contrato, no registra una asignación nueva y detiene la pasada (en el Webhook, finaliza); solo un 200 válido con `assignment_created: true` y los datos esperados se registra como asignación nueva; el Cron consulta solo `status=pending`, procesa en el orden definido y termina la pasada al primer 400, 401, 403, 503, 409, resultado inesperado o error de contrato; Webhook y Cron concurrentes sobre el mismo Shipment producen una sola asignación y un solo registro de asignación nueva; la lógica de WF1 se ramifica solo por el código HTTP y `assignment_created`, nunca por `message`; y ninguna llamada usa un JWT ni otra credencial distinta de `X-N8N-API-Key`. La validación extremo a extremo del Webhook (Respond to Webhook) se realiza en la versión de n8n instalada y su resultado queda registrado en el README de `automation/`.
-- Las exportaciones finales de WF1 y WF2 están versionadas en `automation/` y no contienen valores de credenciales. El prototipo parcial de WF2 no cuenta como WF2 hasta que su auditoría esté registrada en el README de `automation/` y el workflow cumpla el contrato completo (sección 9). La conservación de ejecuciones de n8n está configurada, documentada en el README y verificada en la instancia (sección 9). WF3 permanece inactivo y no forma parte de esta Definition of Done (sección 9).
+- Las exportaciones finales de WF1 y WF2 están versionadas en `automation/` y no contienen valores de credenciales. Un prototipo parcial de WF2 no cuenta como WF2 hasta que su auditoría esté registrada en el README de `automation/` y el workflow cumpla el contrato completo (sección 9). La conservación de ejecuciones de n8n está configurada, documentada en el README y verificada en la instancia (sección 9). WF3 permanece inactivo y no forma parte de esta Definition of Done (sección 9).
 - `docker compose up --build` levanta los servicios definidos en `docker-compose.yml`. La configuración inicial manual de n8n (sección 9) está documentada en el README, incluidas las dos formas de `N8N_WEBHOOK_URL`: `http://n8n:5678/webhook` dentro de compose y `http://localhost:5678/webhook` con FastAPI en el host. Mientras requiera pasos manuales, el proyecto no declara automatización completa.
 - El README explica cómo correrlo y qué decisiones se tomaron, y por qué.
 - Puedes explicar cada decisión de este documento sin tenerlo abierto.
