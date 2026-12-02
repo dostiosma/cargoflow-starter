@@ -118,6 +118,29 @@ class ShipmentOut(BaseModel):
     delay_risk_score: float | None = None
 
 
+class ShipmentListOut(BaseModel):
+    # Seccion 7 del master spec, «GET /api/shipments — respuesta»: esquema propio de esta ruta,
+    # INDEPENDIENTE de ShipmentOut (no hereda de el: un campo futuro de ShipmentOut no se filtra
+    # aqui, ni este esquema modifica a ShipmentOut). Declara los mismos ocho campos de ShipmentOut,
+    # con los mismos tipos y defaults, y anade unicamente `assigned_at` y `priority`, ambos
+    # REQUERIDOS (sin default): WF2 trata como error de contrato un elemento al que le falta la
+    # clave (seccion 9), asi que `assigned_at` sale siempre, con valor null mientras el Shipment
+    # no esta asignado, y `priority` nunca es nula (Order.priority es NOT NULL).
+    # No existe columna `priority` en shipments: el valor procede de Order.priority. Sin
+    # from_attributes: el router lo construye siempre de forma explicita desde
+    # (Shipment, Order.priority); Shipment no tiene atributo `priority`.
+    id: uuid.UUID
+    order_id: uuid.UUID
+    vehicle_id: uuid.UUID | None = None
+    driver_id: uuid.UUID | None = None
+    estimated_delivery: datetime | None = None
+    actual_delivery: datetime | None = None
+    status: ShipmentStatus
+    delay_risk_score: float | None = None
+    assigned_at: datetime | None
+    priority: OrderPriority
+
+
 class ShipmentAssignResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

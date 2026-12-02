@@ -13,15 +13,37 @@ from app.deps import (
 )
 from app.events import publish_shipment_risk_alert, publish_shipment_status_changed
 from app.fifo import FIFO_FAILURES, FIFO_INTERNAL_ERROR_DETAIL, acquire_queue_point, to_internal_error
-from app.models import Order, OrderStatus, Shipment, User
-from app.schemas import ShipmentOut, ShipmentRiskUpdate, ShipmentStatusUpdate
+from app.models import Order, OrderPriority, OrderStatus, Shipment, User
+from app.schemas import ShipmentListOut, ShipmentOut, ShipmentRiskUpdate, ShipmentStatusUpdate
 from app.shipment_lifecycle import apply_terminal_state
 
 router = APIRouter(prefix="/api/shipments", tags=["shipments"])
 logger = logging.getLogger("cargoflow.shipments")
 
 
-@router.get("", response_model=list[ShipmentOut])
+def _to_list_out(shipment: Shipment, priority: OrderPriority) -> ShipmentListOut:
+    """Elemento de GET /api/shipments: los ocho campos de ShipmentOut mas assigned_at y priority.
+
+    `priority` procede de Order.priority (se consulta junto con el Shipment, sin N+1) y
+    `assigned_at` de Shipment.assigned_at. ShipmentListOut es un esquema independiente y sin
+    from_attributes, asi que cada campo se asigna de forma explicita: Shipment no tiene atributo
+    `priority`.
+    """
+    return ShipmentListOut(
+        id=shipment.id,
+        order_id=shipment.order_id,
+        vehicle_id=shipment.vehicle_id,
+        driver_id=shipment.driver_id,
+        estimated_delivery=shipment.estimated_delivery,
+        actual_delivery=shipment.actual_delivery,
+        status=shipment.status,
+        delay_risk_score=shipment.delay_risk_score,
+        assigned_at=shipment.assigned_at,
+        priority=priority,
+    )
+
+
+@router.get("", response_model=list[ShipmentListOut])
 def list_shipments(
     status_filter: OrderStatus | None = Query(default=None, alias="status"),
     db: Session = Depends(get_db),
@@ -33,14 +55,18 @@ def list_shipments(
     coincidencias devuelve []. Un valor invalido (mayusculas o vacio incluidos) lo
     rechaza FastAPI con 422. El parametro interno se llama status_filter para no
     tapar el modulo `status` importado de FastAPI.
+
+    Responde list[ShipmentListOut] (seccion 7, «GET /api/shipments — respuesta»): los campos de
+    ShipmentOut mas `assigned_at` (Shipment.assigned_at) y `priority` (Order.priority).
     """
-    query = db.query(Shipment).join(Order, Order.id == Shipment.order_id)
+    query = db.query(Shipment, Order.priority).join(Order, Order.id == Shipment.order_id)
     if status_filter is not None:
         # Shipment es la fuente de verdad del estado operacional (seccion 6)
         query = query.filter(Shipment.status == status_filter)
     # Orden de la cola FIFO (seccion 7, «Orden de GET /api/shipments»): orders.created_at ASC y,
     # a igualdad, shipments.id ASC. El Cron procesa esta lista en este orden.
-    return query.order_by(Order.created_at.asc(), Shipment.id.asc()).all()
+    rows = query.order_by(Order.created_at.asc(), Shipment.id.asc()).all()
+    return [_to_list_out(shipment, priority) for shipment, priority in rows]
 
 
 @router.get("/{shipment_id}", response_model=ShipmentOut)
