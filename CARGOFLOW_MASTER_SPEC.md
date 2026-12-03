@@ -348,6 +348,10 @@ El orden por antigüedad presupone que todos los pedidos tienen `orders.created_
 3. **Si el recuento no es 0**, no se implementa el orden ni se impone la restricción. No se inventan, estiman ni sustituyen fechas (ni la fecha actual, ni la de otra tabla, ni un valor por defecto) y los pedidos afectados no se corrigen automáticamente: se detiene el trabajo, se reportan los pedidos afectados y su tratamiento se decide y se documenta aquí antes de continuar.
 4. **Después de la restricción**, un pedido sin `created_at` no puede existir, de modo que este contrato no depende de cómo cada motor de base de datos ordena los valores nulos.
 
+### `GET /api/shipments` — parámetro `status`
+
+El parámetro `status` es opcional. Si está presente, debe aparecer una sola vez y su valor debe ser exactamente uno de los cinco valores del enum de `shipments.status` (sección 6), en minúsculas y sin espacios. Un `status` repetido (con el mismo valor, con valores distintos o con todos válidos) o con un valor desconocido, vacío, con mayúsculas o con espacios responde 422 en la validación de la petición. El resultado de un `status` repetido no depende de qué valor conserve el framework. Esto se aplica a un admin y a la identidad de servicio autenticados (para la identidad de servicio, ver además la sección 10.2); si la credencial está ausente o es inválida, o la identidad de servicio está deshabilitada, el orden entre este 422 y el 401 o el 503 resultante no forma parte de este contrato (sección 10.4).
+
 ### `GET /api/shipments` — respuesta
 
 La respuesta es `list[ShipmentListOut]`. `ShipmentListOut` es un esquema propio de esta ruta, independiente de `ShipmentOut`: conserva los campos de `ShipmentOut` sin cambios de nombre, de tipo ni de significado y añade estos dos:
@@ -782,6 +786,7 @@ El registro de ejecuciones de n8n es un registro operativo: sirve para diagnosti
 
 ### 10.1 Autenticación
 - Los usuarios humanos se autentican mediante JWT firmado con HS256 y expiración corta.
+- El JWT se envía en la cabecera `Authorization` con la forma `Bearer <JWT>`. El nombre del esquema no distingue mayúsculas de minúsculas (`Bearer` y `bearer` son equivalentes). Un esquema distinto de `Bearer`, o un valor sin token tras el esquema, es una credencial inválida (sección 10.4).
 - Las contraseñas se almacenan mediante bcrypt, nunca en texto plano.
 - El refresh token queda pendiente de implementación; no se considera una funcionalidad ya disponible.
 - n8n se autentica ante FastAPI mediante una API key independiente, enviada en la cabecera `X-N8N-API-Key`.
@@ -814,7 +819,7 @@ La identidad de servicio puede usar exclusivamente estas cuatro operaciones y no
 | `POST /api/shipments/{id}/assign` | Sí | WF1 |
 | `PATCH /api/shipments/{id}/risk` | Sí (reservada a n8n) | WF2 |
 
-- `GET /api/shipments` con la identidad de servicio, sin `status` o con `status=assigned`, `status=delivered` o `status=cancelled`, responde 403. El resultado con un `status` no válido (403 o 422) queda fuera de este contrato.
+- `GET /api/shipments` con la identidad de servicio, sin `status` o con `status=assigned`, `status=delivered` o `status=cancelled`, responde 403. Un `status` inválido o repetido (sección 7) responde 422 y no 403: el 403 corresponde solo a la ausencia del parámetro o a un estado válido que el servicio no puede consultar.
 - En cualquier otra ruta la credencial de servicio no concede acceso: se ignora y la petición se trata como si no la incluyera (sección 10.4).
 - No puede cancelar pedidos, modificar estados de envíos, consultar pedidos, conductores ni vehículos, administrar usuarios, conductores o vehículos ni acceder a otras operaciones.
 
@@ -841,7 +846,8 @@ La identidad de servicio puede usar exclusivamente estas cuatro operaciones y no
 Hay tres clases de ruta: *humanas* (todas salvo las cuatro operaciones de servicio), *dobles* (`POST /api/shipments/{id}/assign` y `GET /api/shipments`: admin o identidad de servicio) y *de servicio* (`PATCH /api/shipments/{id}/risk`: solo la identidad de servicio). Reglas:
 
 - Una petición se evalúa con una sola identidad. En las rutas dobles y de servicio, recibir a la vez la cabecera `Authorization` y la cabecera `X-N8N-API-Key` es una petición ambigua: se rechaza con 401 sin evaluar ninguna de las dos.
-- En las rutas humanas la API key se ignora siempre: no se valida y no cambia el resultado.
+- Una cabecera presente cuenta como credencial presentada aunque su valor esté vacío o, en `Authorization`, no tenga la forma `Bearer <JWT>` de la sección 10.1 (esquema distinto o sin token): se evalúa como credencial inválida y no como ausente, y recorre la precedencia de más abajo igual que cualquier otra credencial presentada. Solo la ausencia de la cabecera equivale a «sin credenciales». La ambigüedad de la regla anterior depende de la presencia de ambas cabeceras, no de su validez ni de que su valor esté vacío.
+- En las rutas humanas la API key se ignora siempre: no se valida y no cambia el resultado, tampoco cuando la cabecera está presente con valor vacío.
 - Sin ninguna credencial la respuesta es 401, también cuando el servidor no tiene `N8N_API_KEY` configurada: no se revela la configuración a quien no presenta una clave.
 - Si en una ruta doble o de servicio llega solo `X-N8N-API-Key` y el servidor no tiene `N8N_API_KEY` configurada (vacía o solo espacios), la identidad de servicio está deshabilitada y la respuesta es 503 (falla cerrada). La falta de configuración no afecta a los usuarios humanos.
 - Un JWT válido en la ruta de servicio es una identidad humana sin permiso: 403.
@@ -867,7 +873,7 @@ Orden de precedencia (se aplica el primer caso que corresponda):
 5. Recurso inexistente: 404. Para un driver, la propiedad se comprueba antes de la existencia (403 exista o no el recurso).
 6. Reglas de negocio de la operación: 400 o 409.
 
-El orden de 422 (formato inválido de ruta, query o cuerpo) respecto de 401 y 403 no forma parte de este contrato: FastAPI puede rechazar un cuerpo JSON malformado antes de ejecutar la autenticación. Las pruebas de aceptación no deben depender de ese orden.
+El orden de 422 (formato inválido de ruta, query o cuerpo) respecto de 401 y 403 no forma parte de este contrato: FastAPI puede rechazar un cuerpo JSON malformado antes de ejecutar la autenticación. Las pruebas de aceptación no deben depender de ese orden. La única excepción es el 422 de `status` de `GET /api/shipments` (sección 7) con un admin o una identidad de servicio autenticados: ahí está fijado, porque ningún 401, 403 ni 503 compite con él; con credencial ausente, inválida o ambigua, o con la identidad de servicio deshabilitada, su orden frente al 401 o al 503 resultante no forma parte de este contrato.
 
 ### 10.5 CORS y configuración
 - CORS se configura explícitamente para los orígenes conocidos; nunca se utiliza `*` en producción.
@@ -921,6 +927,8 @@ La duración de cada sprint depende de las horas por semana disponibles — no h
 - Cada endpoint de la sección 7 tiene al menos un test.
 - El aviso de pedido creado (sección 9) debe tener pruebas de: su payload; la cabecera `X-Webhook-Secret`; que se ejecuta después del commit; la ausencia de `N8N_WEBHOOK_URL` o de `N8N_WEBHOOK_SECRET` (no se intenta enviar), y que un valor compuesto únicamente por espacios en blanco en cualquiera de las dos tampoco provoca el envío; una respuesta HTTP no 2xx; y un timeout o error de comunicación. En los casos de fallo, el `201` de `POST /api/orders` no se ve afectado.
 - Las rutas con identidad de servicio (`GET /api/shipments`, `POST /api/shipments/{id}/assign` y `PATCH /api/shipments/{id}/risk`) tienen una prueba por cada fila de la matriz de la sección 10.4 que les corresponde, incluidos credencial ausente, inválida, ambigua (JWT y API key a la vez) y `N8N_API_KEY` sin configurar (503). Una ruta humana representativa prueba que la API key se ignora, con y sin JWT. `GET /api/shipments` con la identidad de servicio, sin `status` o con `assigned`, `delivered` o `cancelled`, responde 403. `POST /api/shipments/{id}/assign` la ejecuta un admin y un usuario driver recibe 403. Ninguna prueba depende del orden de 422 respecto de 401 o 403.
+- El parámetro `status` de `GET /api/shipments` (sección 7) tiene pruebas, con un admin y con la identidad de servicio autenticados, de que responde 422 ante un valor desconocido, vacío, con mayúsculas o con espacios y ante un `status` repetido (con el mismo valor, con valores distintos o con todos válidos), sin depender de qué valor conserve el framework; y de que la identidad de servicio con un estado válido pero no autorizado sigue recibiendo 403. Ninguna prueba fija el orden de ese 422 respecto de un 401 o un 503.
+- El formato de la credencial (secciones 10.1 y 10.4) tiene pruebas de: `Authorization: Bearer <JWT>` válido, también con el esquema en minúsculas; un esquema distinto de `Bearer`, `Bearer` sin token y una cabecera `Authorization` vacía tratados como credencial inválida (401) y no como ausente; ambas cabeceras presentes, aunque una esté vacía, rechazadas con 401 por ambigüedad; y una `X-N8N-API-Key` vacía, que nunca autentica, tampoco con `N8N_API_KEY` vacía (503).
 - Un usuario driver solo puede consultar sus propios envíos y no puede listar envíos globales, con pruebas de: `GET /api/shipments`, con y sin `status`, responde 403; `GET /api/shipments/{id}` de un envío propio responde 200, y de un envío de otro conductor o inexistente responde 403; `GET /api/drivers/{id}/shipments` del propio conductor responde 200 solo con sus envíos, y de otro conductor, exista o no, responde 403; un usuario driver sin Driver asociado no puede consultar ningún envío (403); y ninguna respuesta a un driver contiene envíos de otro conductor.
 - `GET /api/shipments` tiene pruebas del orden `orders.created_at` ascendente con desempate por `shipments.id` ascendente, con valores de `created_at` explícitos y con y sin filtro `status`. Antes de implementarlo se verificó en cada base de datos que no hay pedidos con `created_at` nulo, con el recuento registrado (sección 7).
 - La respuesta de `GET /api/shipments` (sección 7) tiene pruebas de: es `list[ShipmentListOut]` y cada elemento conserva los campos de `ShipmentOut` e incluye `assigned_at` (igual a `Shipment.assigned_at` y `null` en un Shipment `pending`) y `priority` (igual a `Order.priority` del Order relacionado); con `status=in_transit` cada elemento trae `id`, `assigned_at`, `estimated_delivery` y `priority`; con una fecha almacenada conocida, el valor devuelto, interpretado como UTC, es el almacenado, sin desplazamiento de zona, y el texto de cada fecha de la lista es igual al que devuelve `ShipmentOut` para el mismo valor; el orden y el filtro `?status=` no cambian; y la respuesta de `GET /api/shipments/{id}`, `PATCH /api/shipments/{id}/status` y `PATCH /api/shipments/{id}/risk` sigue siendo `ShipmentOut`, sin `priority` y sin los campos que `ShipmentListOut` añade. Mientras no se defina la serialización UTC con zona explícita, ninguna prueba exige ni descarta un sufijo `Z` ni otro designador de zona; la prueba de contrato de esa serialización se añade al definirla.
