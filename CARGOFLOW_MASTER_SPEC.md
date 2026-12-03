@@ -787,6 +787,7 @@ El registro de ejecuciones de n8n es un registro operativo: sirve para diagnosti
 ### 10.1 Autenticación
 - Los usuarios humanos se autentican mediante JWT firmado con HS256 y expiración corta.
 - El JWT se envía en la cabecera `Authorization` con la forma `Bearer <JWT>`. El nombre del esquema no distingue mayúsculas de minúsculas (`Bearer` y `bearer` son equivalentes). Un esquema distinto de `Bearer`, o un valor sin token tras el esquema, es una credencial inválida (sección 10.4).
+- El claim `sub` del JWT es el `User.id` del usuario humano, escrito como un string en formato UUID canónico `8-4-4-4-12`; los dígitos hexadecimales se aceptan en mayúsculas y en minúsculas. Un `sub` ausente, vacío, que no sea un string o con cualquier otra forma (llaves, prefijo `urn:uuid:`, sin guiones, espacios) es una credencial inválida (sección 10.4).
 - Las contraseñas se almacenan mediante bcrypt, nunca en texto plano.
 - El refresh token queda pendiente de implementación; no se considera una funcionalidad ya disponible.
 - n8n se autentica ante FastAPI mediante una API key independiente, enviada en la cabecera `X-N8N-API-Key`.

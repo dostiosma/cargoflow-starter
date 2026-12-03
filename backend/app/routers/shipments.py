@@ -9,7 +9,7 @@ from app.database import get_db
 from app.deps import (
     N8NServicePrincipal,
     get_current_user,
-    get_n8n_service,
+    require_service_identity,
 )
 from app.events import publish_shipment_risk_alert, publish_shipment_status_changed
 from app.fifo import FIFO_FAILURES, FIFO_INTERNAL_ERROR_DETAIL, acquire_queue_point, to_internal_error
@@ -145,9 +145,13 @@ def update_shipment_risk(
     shipment_id: uuid.UUID,
     payload: ShipmentRiskUpdate,
     db: Session = Depends(get_db),
-    n8n_service: N8NServicePrincipal = Depends(get_n8n_service),
+    n8n_service: N8NServicePrincipal = Depends(require_service_identity),
 ):
     """Persiste delay_risk_score calculado por n8n (secciones 6, 7 y 9 del master spec).
+
+    Ruta de servicio (seccion 10.4): solo la identidad de servicio de n8n (X-N8N-API-Key)
+    llega al cuerpo; una identidad humana valida recibe 403 y las credenciales ausentes,
+    invalidas o ambiguas, 401 (ver require_service_identity).
 
     Solo se actualiza con el Shipment en `in_transit`; en cualquier otro estado
     responde 400. El rango 0-1 (extremos incluidos) lo valida ShipmentRiskUpdate:

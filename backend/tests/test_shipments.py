@@ -608,6 +608,9 @@ def test_update_shipment_risk_requires_auth(client, db_session, risk_publish_moc
 def test_update_shipment_risk_rejects_jwt_only(
     client, auth_headers, db_session, risk_publish_mocks, monkeypatch
 ):
+    # Bloque 2A (spec 10.4): un JWT valido es una identidad humana sin permiso en la ruta de
+    # servicio, por tanto 403 (antes 401). Los JWT invalidos siguen siendo 401: ver
+    # tests/test_service_auth.py.
     monkeypatch.setattr(settings, "n8n_api_key", "valid-test-key")
     risk_alert, status_changed = risk_publish_mocks
     shipment = _make_in_transit_shipment(
@@ -620,7 +623,7 @@ def test_update_shipment_risk_rejects_jwt_only(
         headers=auth_headers,
     )
 
-    assert response.status_code == 401
+    assert response.status_code == 403
     db_session.refresh(shipment)
     assert shipment.delay_risk_score == 0.4
     risk_alert.assert_not_called()
