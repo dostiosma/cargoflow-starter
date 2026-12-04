@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.models import User
+from app.models import User, UserRole
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
@@ -171,4 +171,55 @@ def require_service_identity(
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Credenciales de servicio invalidas",
+    )
+
+
+def require_admin_or_service_identity(
+    authorization: str | None = Header(default=None),
+    x_n8n_api_key: str | None = Header(default=None, alias="X-N8N-API-Key"),
+    db: Session = Depends(get_db),
+) -> User | N8NServicePrincipal:
+    """Ruta doble (seccion 10.4): la ejecuta un admin (JWT) o la identidad de servicio (API key).
+
+    Devuelve el usuario admin o la identidad de servicio autenticados. No sustituye a
+    get_current_user (rutas humanas) ni a require_service_identity (rutas solo de servicio): cada
+    una conserva su contrato. Igual que esta ultima, la presencia de cada cabecera se decide por
+    `is not None`, no por su valor: una cabecera vacia es una credencial presentada (invalida), no
+    una ausente. Precedencia exacta:
+
+    1. Authorization y X-N8N-API-Key presentes a la vez (aunque vacias): 401, ambigua; no se
+       evalua ninguna de las dos.
+    2. Solo X-N8N-API-Key: 503 si N8N_API_KEY no esta configurada, 401 si no coincide; si
+       coincide, devuelve la identidad de servicio.
+    3. Solo Authorization: forma invalida o JWT invalido o expirado, 401; JWT valido de un admin,
+       devuelve el usuario; JWT valido de cualquier otro rol (driver), 403.
+    4. Ninguna credencial: 401, tambien sin N8N_API_KEY configurada.
+
+    La API key solo es valida para las operaciones que la seccion 10.2 concede al servicio; que la
+    operacion concreta de la ruta este permitida al servicio es responsabilidad de la ruta.
+    """
+    if authorization is not None and x_n8n_api_key is not None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Credenciales ambiguas: envie Authorization o X-N8N-API-Key, no ambas",
+        )
+
+    if x_n8n_api_key is not None:
+        return get_n8n_service(x_n8n_api_key=x_n8n_api_key)
+
+    if authorization is not None:
+        token = extract_bearer_token(authorization)
+        if token is None:
+            raise _credentials_exception()
+        user = authenticate_jwt_user(token, db)  # 401 si el JWT no es valido
+        if user.role != UserRole.admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Esta ruta esta reservada a administradores y a la identidad de servicio de n8n",
+            )
+        return user
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Credenciales invalidas",
     )

@@ -9,6 +9,7 @@ from app.database import get_db
 from app.deps import (
     N8NServicePrincipal,
     get_current_user,
+    require_admin_or_service_identity,
     require_service_identity,
 )
 from app.events import publish_shipment_risk_alert, publish_shipment_status_changed
@@ -203,9 +204,12 @@ from app.schemas import ShipmentAssignResponse
 def assign_shipment(
     shipment_id: uuid.UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    identity: User | N8NServicePrincipal = Depends(require_admin_or_service_identity),
 ):
     """Asigna vehiculo y conductor respetando la cola FIFO estricta (secciones 6 y 7 del spec).
+
+    Ruta doble (seccion 10.4): la ejecuta un admin (JWT) o la identidad de servicio de n8n
+    (X-N8N-API-Key); un usuario driver recibe 403 (ver require_admin_or_service_identity).
 
     Orden de resolucion: 401/403 (dependencias), 404, idempotencia (200, assignment_created=false),
     inconsistencia de datos (500), posicion en la cola (409), recursos (400), asignacion (200).
@@ -219,8 +223,9 @@ def assign_shipment(
 
 def _assign_locked(shipment_id: uuid.UUID, db: Session):
     # 0) Punto de serializacion de la cola: LO PRIMERO, antes de cualquier consulta de Shipment,
-    # Order, Vehicle o Driver (la dependencia get_current_user solo lee el usuario). Con el punto
-    # tomado, todas las decisiones usan sentencias posteriores y ningun objeto cargado antes.
+    # Order, Vehicle o Driver (la dependencia de autenticacion solo lee el usuario del JWT, o nada
+    # con la API key). Con el punto tomado, todas las decisiones usan sentencias posteriores y
+    # ningun objeto cargado antes.
     acquire_queue_point(db)
 
     # 1) Bloquear la propia fila del Shipment antes de leer/decidir nada. Se conserva SIEMPRE:
