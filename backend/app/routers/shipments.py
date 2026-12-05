@@ -1,7 +1,8 @@
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,6 +21,32 @@ from app.shipment_lifecycle import apply_terminal_state
 
 router = APIRouter(prefix="/api/shipments", tags=["shipments"])
 logger = logging.getLogger("cargoflow.shipments")
+
+# Estados que la identidad de servicio puede consultar en GET /api/shipments (seccion 10.2).
+# Cualquier otro estado valido, o la ausencia del parametro, es 403 para el servicio; el admin no
+# tiene limite.
+SERVICE_LIST_STATUSES = frozenset({OrderStatus.pending, OrderStatus.in_transit})
+
+
+def _reject_repeated_status(request: Request) -> None:
+    """422 si `status` aparece mas de una vez en la query (seccion 7), sean cuales sean sus valores.
+
+    Con un parametro escalar FastAPI conserva en silencio uno solo de los valores repetidos (el
+    ultimo), asi que la repeticion se detecta en la query cruda. El error sigue el formato de
+    validacion de FastAPI y conserva loc=["query", "status"], el mismo que un valor invalido.
+    """
+    values = request.query_params.getlist("status")
+    if len(values) > 1:
+        raise RequestValidationError(
+            [
+                {
+                    "type": "too_many_values",
+                    "loc": ["query", "status"],
+                    "msg": "El parametro status debe aparecer una sola vez",
+                    "input": values,
+                }
+            ]
+        )
 
 
 def _to_list_out(shipment: Shipment, priority: OrderPriority) -> ShipmentListOut:
@@ -46,20 +73,36 @@ def _to_list_out(shipment: Shipment, priority: OrderPriority) -> ShipmentListOut
 
 @router.get("", response_model=list[ShipmentListOut])
 def list_shipments(
+    request: Request,
     status_filter: OrderStatus | None = Query(default=None, alias="status"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    identity: User | N8NServicePrincipal = Depends(require_admin_or_service_identity),
 ):
     """Lista los envios; `?status=` filtra por Shipment.status (secciones 7 y 9 del master spec).
 
+    Ruta doble (seccion 10.4): la consulta un admin (JWT) o la identidad de servicio de n8n
+    (X-N8N-API-Key); un usuario driver recibe 403 (ver require_admin_or_service_identity). El admin
+    consulta sin filtro o con cualquier estado; el servicio, exclusivamente con status=pending o
+    status=in_transit (sin filtro o con otro estado, 403).
+
     Acepta un unico valor del enum de estados. Sin filtro devuelve todos, y sin
-    coincidencias devuelve []. Un valor invalido (mayusculas o vacio incluidos) lo
-    rechaza FastAPI con 422. El parametro interno se llama status_filter para no
-    tapar el modulo `status` importado de FastAPI.
+    coincidencias devuelve []. Un valor invalido (mayusculas, espacios o vacio incluidos) lo
+    rechaza FastAPI con 422, y un `status` repetido tambien (_reject_repeated_status); ningun
+    valor se normaliza. Ese 422 precede al 403 del servicio. El parametro interno se llama
+    status_filter para no tapar el modulo `status` importado de FastAPI.
 
     Responde list[ShipmentListOut] (seccion 7, «GET /api/shipments — respuesta»): los campos de
     ShipmentOut mas `assigned_at` (Shipment.assigned_at) y `priority` (Order.priority).
     """
+    _reject_repeated_status(request)
+    if isinstance(identity, N8NServicePrincipal) and status_filter not in SERVICE_LIST_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "La identidad de servicio solo puede consultar envios con status pending "
+                "o in_transit"
+            ),
+        )
     query = db.query(Shipment, Order.priority).join(Order, Order.id == Shipment.order_id)
     if status_filter is not None:
         # Shipment es la fuente de verdad del estado operacional (seccion 6)
