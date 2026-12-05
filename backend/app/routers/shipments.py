@@ -15,7 +15,7 @@ from app.deps import (
 )
 from app.events import publish_shipment_risk_alert, publish_shipment_status_changed
 from app.fifo import FIFO_FAILURES, FIFO_INTERNAL_ERROR_DETAIL, acquire_queue_point, to_internal_error
-from app.models import Order, OrderPriority, OrderStatus, Shipment, User
+from app.models import Driver, Order, OrderPriority, OrderStatus, Shipment, User, UserRole
 from app.schemas import ShipmentListOut, ShipmentOut, ShipmentRiskUpdate, ShipmentStatusUpdate
 from app.shipment_lifecycle import apply_terminal_state
 
@@ -113,16 +113,70 @@ def list_shipments(
     return [_to_list_out(shipment, priority) for shipment, priority in rows]
 
 
+# Un unico 403 para el detalle de un envio (seccion 10.2): el mismo texto, sin cabeceras propias, para un
+# envio ajeno, un envio inexistente y un usuario driver sin Driver asociado. Un driver no puede
+# distinguir entre ellos, asi que la ruta no le revela si un id existe.
+SHIPMENT_DETAIL_FORBIDDEN_DETAIL = "No tiene permiso para consultar este envio"
+
+
+def _shipment_detail_forbidden() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=SHIPMENT_DETAIL_FORBIDDEN_DETAIL,
+    )
+
+
 @router.get("/{shipment_id}", response_model=ShipmentOut)
 def get_shipment(
     shipment_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    shipment = db.query(Shipment).filter(Shipment.id == shipment_id).first()
-    if shipment is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Envio no encontrado")
-    return shipment
+    """Detalle de un envio (secciones 7, 10.2 y 10.4 del master spec).
+
+    Ruta humana (seccion 10.4): usa get_current_user, que solo lee `Authorization`; la API key de
+    servicio se ignora siempre, tambien con un JWT presente, y esta ruta no es de las cuatro
+    operaciones de la identidad de servicio (seccion 10.2). Credencial ausente o invalida: 401
+    (dependencia). Despues, por rol:
+
+    - admin: consulta cualquier Shipment; si no existe, 404.
+    - driver: solo los suyos. La propiedad se comprueba antes de la existencia (seccion 10.4,
+      punto 5): un envio ajeno, uno inexistente y un driver sin Driver asociado dan el mismo 403, y
+      el 404 solo lo ve un admin.
+    - cualquier otro rol: 403 (lista de permitidos: la ruta falla cerrada).
+
+    La propiedad la fija Shipment.driver_id == Driver.id del usuario (Driver.user_id), sin limitar
+    por estado ni por dia operativo: un envio terminado de otro dia sigue siendo del conductor.
+    """
+    if current_user.role == UserRole.admin:
+        shipment = db.query(Shipment).filter(Shipment.id == shipment_id).first()
+        if shipment is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Envio no encontrado")
+        return shipment
+
+    if current_user.role == UserRole.driver:
+        # drivers.user_id es UNIQUE (seccion 6): scalar() da None sin Driver asociado y falla en voz
+        # alta si hubiera mas de una fila, en lugar de elegir una en silencio.
+        own_driver_id = db.query(Driver.id).filter(Driver.user_id == current_user.id).scalar()
+        # Guarda explicita: un Shipment pending tiene driver_id NULL y un driver sin Driver tiene
+        # own_driver_id None. Sin esta guarda ambos "coincidirian" (en Python `None == None` y, en
+        # SQLAlchemy, `driver_id == None` se emite como `IS NULL`) y se concederia acceso a todos los
+        # envios sin asignar; con ella, un driver sin Driver no consulta ningun envio.
+        if own_driver_id is None:
+            raise _shipment_detail_forbidden()
+        # Propiedad y existencia en una sola consulta: sin fila no se sabe (ni se dice) cual de las
+        # dos fallo. Aqui own_driver_id ya no es None, asi que `driver_id = <uuid>` nunca coincide con
+        # el NULL de un Shipment sin asignar.
+        shipment = (
+            db.query(Shipment)
+            .filter(Shipment.id == shipment_id, Shipment.driver_id == own_driver_id)
+            .first()
+        )
+        if shipment is None:
+            raise _shipment_detail_forbidden()
+        return shipment
+
+    raise _shipment_detail_forbidden()
 
 
 # Unicas transiciones que este endpoint permite (seccion 6 del master spec):
