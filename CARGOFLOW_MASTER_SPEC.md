@@ -304,32 +304,32 @@ Backend, base de datos y el contrato de API JSON: **snake_case**, siempre. El fr
 |---|---|---|---|
 | POST | /api/auth/login | Login, devuelve JWT | React, Flutter |
 | GET | /api/auth/me | Contexto del usuario autenticado (contrato abajo) | Flutter |
-| GET | /api/orders | Listar pedidos | React |
-| POST | /api/orders | Crear pedido (crea también su Shipment asociado, misma transacción y dentro del punto de serialización de la cola, sección 6; después del commit se programa el aviso a n8n definido en la sección 9) | React |
-| GET | /api/orders/{id} | Detalle de pedido | React |
-| PATCH | /api/orders/{id}/status | Cancelación administrativa (ver "Máquina de estados operacional", sección 6); un Shipment `pending` con datos de asignación no se cancela y responde 500 (ver «`PATCH /api/orders/{id}/status` — cancelación y orden de resolución», más abajo) | React |
+| GET | /api/orders | Listar pedidos; solo admin (sección 10.2) | React |
+| POST | /api/orders | Crear pedido (crea también su Shipment asociado, misma transacción y dentro del punto de serialización de la cola, sección 6; después del commit se programa el aviso a n8n definido en la sección 9); solo admin (sección 10.2) | React |
+| GET | /api/orders/{id} | Detalle de pedido; solo admin (sección 10.2) | React |
+| PATCH | /api/orders/{id}/status | Cancelación administrativa (ver "Máquina de estados operacional", sección 6); un Shipment `pending` con datos de asignación no se cancela y responde 500 (ver «`PATCH /api/orders/{id}/status` — cancelación y orden de resolución», más abajo); solo admin (sección 10.2) | React |
 | GET | /api/shipments | Listar envíos (filtro opcional `?status=`), ordenados por antigüedad del pedido: `orders.created_at` ascendente y, como desempate, `shipments.id` ascendente (es el orden de la cola de pendientes de la sección 6; requisito de datos en «Orden de `GET /api/shipments` — requisito de datos», más abajo). Un usuario driver no puede listar envíos globales; la identidad de servicio de n8n solo puede consultar `status=pending` o `status=in_transit` (sección 10.2). Responde `list[ShipmentListOut]`; sus campos y las fechas están en «`GET /api/shipments` — respuesta», más abajo | React, n8n |
 | GET | /api/shipments/{id} | Detalle de envío; un usuario driver solo accede a sus propios envíos (sección 10.2) | React, Flutter |
 | POST | /api/shipments/{id}/assign | Asigna vehículo y conductor disponibles (idempotente; FastAPI decide la selección, n8n no la duplica); solo asigna el siguiente de la cola de pendientes y, si el Shipment no lo es, responde 409 (sección 6); la respuesta incluye `assignment_created` (sección 9); la pueden ejecutar admin y la identidad de servicio de n8n, no un usuario driver (sección 10.2); respuestas y códigos en «`POST /api/shipments/{id}/assign` — autorización y respuestas», más abajo | n8n |
-| PATCH | /api/shipments/{id}/status | Actualizar estado (ej. "entregado") | Flutter |
+| PATCH | /api/shipments/{id}/status | Actualizar estado (ej. "entregado"); la pueden ejecutar un admin, sobre cualquier envío, y el driver propietario del envío; no la identidad de servicio ni un driver ajeno (sección 10.2); respuestas y códigos en «`PATCH /api/shipments/{id}/status` — autorización y respuestas», más abajo | Flutter |
 | PATCH | /api/shipments/{id}/risk | Persiste `delay_risk_score` calculado por n8n (sección 6 y 9) | n8n |
-| GET | /api/vehicles | Listar vehículos | React |
-| PATCH | /api/vehicles/{id}/status | Cambiar disponibilidad manualmente (ej. `maintenance`); solo admin (sección 10.2). La asignación y la liberación de recursos no pasan por aquí: son responsabilidad transaccional de FastAPI (sección 6, "Máquina de estados operacional") | React |
-| GET | /api/drivers | Listar conductores | React |
+| GET | /api/vehicles | Listar vehículos; solo admin (sección 10.2) | React |
+| PATCH | /api/vehicles/{id}/status | Cambiar disponibilidad manualmente (ej. `maintenance`); solo admin (sección 10.2). La asignación y la liberación de recursos no pasan por aquí: son responsabilidad transaccional de FastAPI (sección 6, "Máquina de estados operacional"); respuestas en «Rutas restringidas a admin — autorización y respuestas», más abajo | React |
+| GET | /api/drivers | Listar conductores; solo admin (sección 10.2) | React |
 | GET | /api/drivers/{id}/shipments | Ruta del día del conductor | Flutter |
-| GET | /api/reports/daily | Métricas del día | React, WF3 (inactivo: la ruta debe implementarse y su autorización definirse; sección 9) |
+| GET | /api/reports/daily | Métricas del día. Ruta aún no implementada. Autorización (sección 10.2): el admin es un consumidor autorizado (sección 3); la autorización del driver está por definir; la identidad de servicio de n8n no tiene permiso hoy, por lo que WF3 no puede activarse hasta que se documente una forma autorizada de consultar esta ruta (sección 9) | React, WF3 (stretch, inactivo y fuera del MVP: la ruta debe implementarse y su autorización definirse; sección 9) |
 
 El aviso de pedido creado a n8n no es un endpoint de FastAPI: es una llamada saliente de FastAPI hacia n8n, definida en la sección 9.
 
-La columna «Usado por» indica el cliente previsto de cada ruta; quién puede ejecutarla lo define la sección 10.2.
+La columna «Usado por» indica el cliente previsto de cada ruta, no un permiso; quién puede ejecutarla lo define la matriz de la sección 10.2. Un cliente previsto que no tiene permiso en esa matriz no puede ejecutar la ruta: hoy es el caso de WF3 (n8n) en `GET /api/reports/daily`. Esta columna no amplía la identidad de servicio ni añade operaciones a las cuatro de la sección 10.2.
 
 Ningún chat/agente inventa un endpoint o campo que no esté en esta tabla. Si hace falta uno nuevo, se agrega aquí primero.
 
 ### `PATCH /api/orders/{id}/status` — cancelación y orden de resolución
 
-Solo acepta `{"status": "cancelled"}`. Orden de resolución (se aplica el primer caso que corresponda; los casos 1 a 5 y 7 son el comportamiento ya existente y no cambian; el 6 es la validación definida en la sección 6, «Cancelación de un Shipment `pending` con datos de asignación»):
+Solo acepta `{"status": "cancelled"}`. Orden de resolución (se aplica el primer caso que corresponda; los casos 2 a 5 y 7 son el comportamiento ya existente y no cambian; el 1 incorpora el 403 de la sección 10.2 y el 6 es la validación definida en la sección 6, «Cancelación de un Shipment `pending` con datos de asignación»):
 
-1. Autenticación ausente o inválida: 401. Un valor de `status` que no pertenece al enum se rechaza con 422 en la validación de la petición; este documento no fija su orden respecto de 401.
+1. Autenticación y autorización: 401 si la autenticación es ausente o inválida; 403 si la identidad es válida pero no es admin, por ejemplo un usuario driver, exista o no el pedido (sección 10.4). Un valor de `status` que no pertenece al enum se rechaza con 422 en la validación de la petición; este documento no fija su orden respecto de 401 ni de 403.
 2. Pedido inexistente: 404.
 3. Pedido sin Shipment: 409.
 4. `status` pedido distinto de `cancelled`: 400.
@@ -338,6 +338,27 @@ Solo acepta `{"status": "cancelled"}`. Orden de resolución (se aplica el primer
 7. Cancelación: 200 con el pedido. El Shipment pasa a `cancelled`, se liberan sus recursos, el Order pasa a `cancelled` en la misma transacción y se publica un único evento `status_changed` después del commit (sección 8). Es lo que ocurre con un Shipment `pending` con los cuatro campos nulos y con cualquier Shipment `assigned` o `in_transit`.
 
 El texto `detail` del 500 no forma parte del contrato.
+
+### Rutas restringidas a admin — autorización y respuestas
+
+Solo un admin puede ejecutar `GET /api/orders`, `POST /api/orders`, `GET /api/orders/{id}`, `PATCH /api/orders/{id}/status`, `GET /api/vehicles`, `PATCH /api/vehicles/{id}/status` y `GET /api/drivers` (sección 10.2). Esta definición solo añade el control de identidad: no cambia sus cuerpos de petición, sus respuestas satisfactorias ni sus reglas de negocio (incluidos el orden de resolución de `PATCH /api/orders/{id}/status`, arriba, y los demás códigos ya definidos para estas operaciones), y no define qué valores de `status` acepta `PATCH /api/vehicles/{id}/status`.
+
+Un usuario que no es admin (un usuario driver, con o sin Driver asociado, o un usuario cuyo rol no es `admin` ni `driver`) recibe 403 en estas siete operaciones. La identidad de servicio no tiene permiso en ninguna de ellas: son rutas humanas y su API key se ignora (sección 10.4), de modo que una API key sola produce 401. El rol se comprueba antes de la existencia del recurso: en las rutas con `{id}`, un usuario que no es admin recibe 403 exista o no el recurso, y el 404 solo lo ve un admin.
+
+| Operación | Éxito | 401 | 403 | 404 (solo admin) | 422 |
+|---|---|---|---|---|---|
+| `GET /api/orders` | 200 | Sí | Sí | — | — |
+| `POST /api/orders` | 201 | Sí | Sí | — | Cuerpo inválido |
+| `GET /api/orders/{id}` | 200 | Sí | Sí | Pedido inexistente | `{id}` inválido |
+| `PATCH /api/orders/{id}/status` | 200 (caso 7 del orden de resolución) | Sí | Sí | Pedido inexistente | `status` fuera del enum o `{id}` inválido |
+| `GET /api/vehicles` | 200 | Sí | Sí | — | — |
+| `PATCH /api/vehicles/{id}/status` | 200 | Sí | Sí | Vehículo inexistente | `{id}` o cuerpo inválido |
+| `GET /api/drivers` | 200 | Sí | Sí | — | — |
+
+- 401: credencial ausente o inválida.
+- 403: identidad humana válida que no es admin.
+- 422: su orden respecto de 401 y 403 no forma parte de este contrato (sección 10.4).
+- Un 403 no tiene efectos: `POST /api/orders` no crea ningún pedido ni Shipment, no toma el punto de serialización de la cola ni programa el aviso a n8n; `PATCH /api/orders/{id}/status` no cancela nada, no libera ningún vehículo ni conductor y no publica ningún evento; `PATCH /api/vehicles/{id}/status` no modifica el vehículo.
 
 ### Orden de `GET /api/shipments` — requisito de datos
 
@@ -413,6 +434,30 @@ Otras respuestas:
 
 La respuesta incluye además `message`, un texto informativo para personas. No forma parte del contrato de decisión: su texto puede cambiar y ningún cliente, incluido n8n, decide a partir de él. n8n decide únicamente con el código HTTP y con `assignment_created`. Lo mismo vale para el texto `detail` de las respuestas de error, incluido el del 409.
 
+### `PATCH /api/shipments/{id}/status` — autorización y respuestas
+
+El cuerpo lleva el nuevo `status` (el estado destino); esta definición no cambia su formato. Autorización (sección 10.2): un admin, sobre cualquier Shipment, y un usuario driver, solo sobre un Shipment que le pertenece. La identidad de servicio no tiene permiso: es una ruta humana y su API key se ignora (sección 10.4).
+
+**Propiedad.** Un Shipment pertenece al driver cuyo `Driver.id` es `shipments.driver_id`; el Driver de un usuario es el que tiene `drivers.user_id` igual al `User.id` del JWT (`drivers.user_id` es único, sección 6). La propiedad no depende del estado del Shipment. Un Shipment `pending` tiene `driver_id` nulo y no pertenece a ningún driver. Un usuario driver sin Driver asociado no tiene envíos propios y no puede modificar ninguno.
+
+**Orden de resolución.** Se aplica el primer caso que corresponda (sección 10.4). La propiedad se comprueba antes que la existencia y que la validez de la transición, de modo que un driver nunca averigua si un envío ajeno existe ni en qué estado está:
+
+1. Autenticación y autorización: 401 o 403 (sección 10.4). Un usuario driver recibe 403 si el Shipment es de otro conductor, no existe, es un Shipment `pending` sin conductor o el usuario no tiene Driver asociado: es el mismo 403 en los cuatro casos. Un usuario cuyo rol no es admin ni driver también recibe 403.
+2. Shipment inexistente: 404 (solo lo ve un admin).
+3. Transición no válida: 400. Las únicas transiciones de esta ruta son `assigned → in_transit` e `in_transit → delivered` (sección 6, «Máquina de estados operacional»); cualquier otra combinación responde 400 y no modifica nada.
+4. Transición válida: 200 con `ShipmentOut`, con los efectos ya definidos en las secciones 6 y 8, que no cambian.
+
+| Código | Cuándo |
+|---|---|
+| 200 | Transición válida (`ShipmentOut`) |
+| 400 | Transición no válida, para quien ya pasó la autorización y la existencia |
+| 401 | Credencial ausente o inválida; una API key sola se ignora y produce 401 |
+| 403 | Identidad válida sin permiso: un usuario driver que no es propietario del envío, con envío inexistente o sin Driver asociado, o un rol que no es admin ni driver |
+| 404 | Shipment inexistente (solo para un admin) |
+| 422 | `status` fuera del enum o `{id}` inválido; su orden respecto de 401 y 403 no forma parte de este contrato (sección 10.4) |
+
+Un 403 no modifica el Shipment, el Order, el vehículo ni el conductor y no publica ningún evento. La comprobación de propiedad no altera el orden de bloqueos de la sección 6.
+
 ### `PATCH /api/shipments/{id}/risk` — body y respuestas
 
 Body (obligatorio):
@@ -471,6 +516,7 @@ Respuestas:
 |---|---|
 | 200 | Contexto del usuario autenticado |
 | 401 | Autenticación ausente o inválida |
+| 403 | Usuario autenticado cuyo rol no es `admin` ni `driver` (sección 10.4) |
 
 ### `GET /api/drivers/{id}/shipments` — ruta del conductor
 
@@ -511,8 +557,9 @@ Autorización:
 |---|---|
 | `admin` | Puede consultar cualquier Driver |
 | `driver` | Solo su propio `driver_id` (el de `GET /api/auth/me`); otro `{id}` → 403 |
+| Cualquier otro rol | 403 con cualquier `{id}`, sin heredar los permisos de `admin` (sección 10.4) |
 
-La propiedad se comprueba antes de consultar si el Driver existe: un `driver` que pida un `{id}` ajeno recibe 403 exista o no ese Driver, por lo que el 404 solo se observa con rol `admin`. Un usuario `driver` sin Driver asociado no puede consultar ninguna ruta.
+La propiedad se comprueba antes de consultar si el Driver existe: un `driver` que pida un `{id}` ajeno recibe 403 exista o no ese Driver, por lo que el 404 solo se observa con rol `admin`. Un usuario `driver` sin Driver asociado no puede consultar ninguna ruta. El rol se comprueba antes que la propiedad y la existencia: un usuario cuyo rol no es `admin` ni `driver` recibe 403 con cualquier `{id}`, exista o no el Driver.
 
 Respuestas:
 
@@ -520,7 +567,7 @@ Respuestas:
 |---|---|
 | 200 | Lista de la ruta; `[]` si el Driver existe y no tiene Shipments en la ruta |
 | 401 | Autenticación ausente o inválida |
-| 403 | Usuario `driver` consultando un `{id}` que no es el suyo |
+| 403 | Usuario `driver` consultando un `{id}` que no es el suyo, o usuario cuyo rol no es `admin` ni `driver` |
 | 404 | Driver inexistente |
 | 422 | `{id}` no es un UUID válido |
 
@@ -801,13 +848,15 @@ El registro de ejecuciones de n8n es un registro operativo: sirve para diagnosti
 - Puede crear y cancelar pedidos.
 - Puede consultar detalles, asignar envíos y actualizar los estados de los envíos.
 - Puede modificar el estado de los vehículos.
+- Puede consultar el reporte diario (`GET /api/reports/daily`) cuando la ruta esté implementada (sección 3).
+- Es la única identidad con acceso a `GET /api/orders`, `POST /api/orders`, `GET /api/orders/{id}`, `PATCH /api/orders/{id}/status`, `GET /api/vehicles`, `PATCH /api/vehicles/{id}/status` y `GET /api/drivers`; cualquier otra identidad recibe 401 o 403 según la sección 10.4.
 - No puede actualizar directamente el riesgo de retraso mediante el endpoint reservado a n8n.
 
 **Driver**
 - Solo puede consultar los envíos que le pertenecen.
 - Solo puede consultar el detalle de sus propios envíos. El detalle (`GET /api/shipments/{id}`) de un envío ajeno o inexistente responde 403: la propiedad se comprueba antes de la existencia y el 404 solo lo ve un admin, igual que en la ruta del conductor (`GET /api/drivers/{id}/shipments`).
-- Puede actualizar el estado de sus propios envíos, respetando las transiciones válidas del ciclo de vida.
-- No puede consultar pedidos, consultar envíos globales (`GET /api/shipments`, con o sin `status`, responde 403), asignar envíos (`POST /api/shipments/{id}/assign` responde 403), modificar riesgos ni administrar conductores o vehículos.
+- Puede actualizar el estado de sus propios envíos (`PATCH /api/shipments/{id}/status`), respetando las transiciones válidas del ciclo de vida. Un envío ajeno, inexistente o sin conductor asignado, o un usuario driver sin Driver asociado, responde 403: la propiedad se comprueba antes de la existencia y el 404 solo lo ve un admin, igual que en el detalle y en la ruta del conductor.
+- No puede consultar pedidos (`GET /api/orders` y `GET /api/orders/{id}` responden 403), crear ni cancelar pedidos (`POST /api/orders` y `PATCH /api/orders/{id}/status` responden 403), listar vehículos ni conductores (`GET /api/vehicles` y `GET /api/drivers` responden 403), cambiar el estado de un vehículo (`PATCH /api/vehicles/{id}/status` responde 403), consultar envíos globales (`GET /api/shipments`, con o sin `status`, responde 403), asignar envíos (`POST /api/shipments/{id}/assign` responde 403), modificar riesgos ni administrar conductores o vehículos.
 
 **n8n (identidad de servicio)**
 
@@ -824,6 +873,38 @@ La identidad de servicio puede usar exclusivamente estas cuatro operaciones y no
 - En cualquier otra ruta la credencial de servicio no concede acceso: se ignora y la petición se trata como si no la incluyera (sección 10.4).
 - No puede cancelar pedidos, modificar estados de envíos, consultar pedidos, conductores ni vehículos, administrar usuarios, conductores o vehículos ni acceder a otras operaciones.
 
+**Matriz de autorización por operación**
+
+Cada operación de la sección 7 admite únicamente las identidades marcadas en su fila: una identidad no marcada no tiene acceso. «Público» significa que la operación no exige credencial.
+
+- **Sí**: la identidad puede ejecutar la operación.
+- **Propios**: solo sobre los recursos que le pertenecen (sección 10.4); un recurso ajeno o inexistente, o un usuario driver sin Driver asociado, responde 403.
+- **No**: sin permiso. Una identidad humana válida recibe 403. La identidad de servicio, en una ruta humana, no cuenta como identidad: su API key se ignora y la respuesta es 401 (sección 10.4).
+- **Por definir**: la autorización de esa identidad todavía no está decidida; mientras no se documente, no se le concede acceso por defecto (sección 10.4).
+- **—**: no aplica, porque la operación es pública.
+
+| Operación | Público | admin | driver | Identidad de servicio |
+|---|---|---|---|---|
+| `POST /api/auth/login` | Sí | — | — | — |
+| `GET /api/auth/me` | No | Sí | Sí | No |
+| `GET /api/orders` | No | Sí | No | No |
+| `POST /api/orders` | No | Sí | No | No |
+| `GET /api/orders/{id}` | No | Sí | No | No |
+| `PATCH /api/orders/{id}/status` | No | Sí | No | No |
+| `GET /api/shipments` | No | Sí | No | Solo `status=pending` o `status=in_transit` |
+| `GET /api/shipments/{id}` | No | Sí | Propios | No |
+| `POST /api/shipments/{id}/assign` | No | Sí | No | Sí |
+| `PATCH /api/shipments/{id}/status` | No | Sí | Propios | No |
+| `PATCH /api/shipments/{id}/risk` | No | No | No | Sí |
+| `GET /api/vehicles` | No | Sí | No | No |
+| `PATCH /api/vehicles/{id}/status` | No | Sí | No | No |
+| `GET /api/drivers` | No | Sí | No | No |
+| `GET /api/drivers/{id}/shipments` | No | Sí | Propios | No |
+| `GET /api/reports/daily` | No | Sí | Por definir | No |
+
+- `GET /api/reports/daily` no está implementada: su fila fija desde ahora que el admin tiene permiso (sección 3), que el del driver queda por definir y que la identidad de servicio no tiene permiso. Esta matriz no amplía la identidad de servicio ni añade una quinta operación: WF3 (sección 9) no puede activarse hasta que se documente una forma autorizada de consultar esta ruta.
+- La política de una ruta nueva (sus identidades permitidas) se registra en la sección 7 y en esta matriz antes de implementarla.
+
 ### 10.3 Protección de credenciales y comunicaciones
 - Las variables sensibles se almacenan en `.env`, nunca se versionan. `.env.example` sí se incluye en el repositorio, sin secretos reales.
 - `N8N_WEBHOOK_SECRET` protege la comunicación FastAPI → n8n mediante `X-Webhook-Secret` (sección 9).
@@ -838,7 +919,9 @@ La identidad de servicio puede usar exclusivamente estas cuatro operaciones y no
 - La autenticación y la autorización son responsabilidades separadas.
 - Una credencial ausente o inválida produce HTTP 401.
 - Una identidad válida sin permiso para la operación produce HTTP 403.
-- Las consultas y modificaciones de drivers deben comprobar la propiedad del recurso.
+- Las consultas y modificaciones de drivers deben comprobar la propiedad del recurso (`GET /api/shipments/{id}`, `PATCH /api/shipments/{id}/status` y `GET /api/drivers/{id}/shipments`).
+- Las rutas restringidas a admin (sección 10.2) comprueban el rol antes que la existencia del recurso: un usuario que no es admin recibe 403 exista o no el recurso, y el 404 solo lo ve un admin.
+- El acceso se concede por lista de permitidos: cada operación admite únicamente las identidades que la matriz de la sección 10.2 marca para ella, y un rol no listado no recibe acceso por defecto ni hereda los permisos de admin, de driver ni de la identidad de servicio. Un usuario autenticado cuyo rol no es `admin` ni `driver` (hoy el único enum de roles, sección 6, o un rol que se añada sin actualizar este documento) recibe 403 en toda ruta protegida de la matriz, sin excepción: `GET /api/auth/me`, `GET /api/drivers/{id}/shipments`, `PATCH /api/shipments/{id}/status` y todas las demás. Exigir un JWT válido no basta para dar por cumplida la regla: cada ruta comprueba el rol de forma explícita, y una ruta que solo excluye al rol `driver` o solo comprueba la propiedad cuando el usuario es `driver` no la cumple, porque dejaría a un rol desconocido con los permisos de admin.
 - Los endpoints de n8n solo aceptan la identidad de servicio en las operaciones expresamente autorizadas.
 - La autenticación humana no debe otorgar automáticamente permisos de servicio, ni viceversa.
 
@@ -931,6 +1014,12 @@ La duración de cada sprint depende de las horas por semana disponibles — no h
 - El parámetro `status` de `GET /api/shipments` (sección 7) tiene pruebas, con un admin y con la identidad de servicio autenticados, de que responde 422 ante un valor desconocido, vacío, con mayúsculas o con espacios y ante un `status` repetido (con el mismo valor, con valores distintos o con todos válidos), sin depender de qué valor conserve el framework; y de que la identidad de servicio con un estado válido pero no autorizado sigue recibiendo 403. Ninguna prueba fija el orden de ese 422 respecto de un 401 o un 503.
 - El formato de la credencial (secciones 10.1 y 10.4) tiene pruebas de: `Authorization: Bearer <JWT>` válido, también con el esquema en minúsculas; un esquema distinto de `Bearer`, `Bearer` sin token y una cabecera `Authorization` vacía tratados como credencial inválida (401) y no como ausente; ambas cabeceras presentes, aunque una esté vacía, rechazadas con 401 por ambigüedad; y una `X-N8N-API-Key` vacía, que nunca autentica, tampoco con `N8N_API_KEY` vacía (503).
 - Un usuario driver solo puede consultar sus propios envíos y no puede listar envíos globales, con pruebas de: `GET /api/shipments`, con y sin `status`, responde 403; `GET /api/shipments/{id}` de un envío propio responde 200, y de un envío de otro conductor o inexistente responde 403; `GET /api/drivers/{id}/shipments` del propio conductor responde 200 solo con sus envíos, y de otro conductor, exista o no, responde 403; un usuario driver sin Driver asociado no puede consultar ningún envío (403); y ninguna respuesta a un driver contiene envíos de otro conductor.
+- Las rutas restringidas a admin (`GET /api/orders`, `POST /api/orders`, `GET /api/orders/{id}`, `PATCH /api/orders/{id}/status`, `GET /api/vehicles`, `PATCH /api/vehicles/{id}/status` y `GET /api/drivers`, sección 10.2) tienen pruebas de: un admin obtiene el resultado ya definido para la operación; un usuario driver, con y sin Driver asociado, recibe 403, también con un `{id}` inexistente en las rutas con `{id}`; una credencial ausente o inválida da 401; la API key de servicio sola da 401 y, junto a un JWT, solo se evalúa el JWT; y un 403 no tiene efectos (en `POST /api/orders` no se crea ningún pedido ni Shipment, no se toma el punto de serialización y no se programa el aviso a n8n; en `PATCH /api/orders/{id}/status` no se cancela nada, no se liberan recursos y no se publica ningún evento; en `PATCH /api/vehicles/{id}/status` no se modifica el vehículo).
+- `PATCH /api/shipments/{id}/status` (sección 7) tiene pruebas de: un admin actualiza cualquier envío existente y recibe 404 si no existe; un driver actualiza con una transición válida un envío propio (200); un envío de otro conductor, uno inexistente, un Shipment `pending` sin conductor y un usuario driver sin Driver asociado responden el mismo 403; un 403 no modifica el Shipment, el Order, el vehículo ni el conductor y no publica ningún evento; una transición no válida de un envío propio responde 400; y la API key de servicio sola da 401 y, junto a un JWT de un driver ajeno, 403.
+- Un rol desconocido no obtiene acceso a ninguna ruta protegida (sección 10.4). Una prueba recorre todas las rutas protegidas implementadas de la matriz de la sección 10.2 con un usuario autenticado cuyo rol no es `admin` ni `driver` (la prueba simula el rol, porque el enum de la base de datos solo admite esos dos valores) y comprueba que cada una responde 403, también `GET /api/auth/me`, `GET /api/drivers/{id}/shipments` y `PATCH /api/shipments/{id}/status`, con un `{id}` existente y con uno inexistente en las rutas con `{id}`, y que ese 403 no modifica datos ni publica eventos. No se da una ruta por conforme porque exija un JWT.
+- Cada endpoint protegido (el que exige alguna credencial) tiene una política explícita en la matriz de la sección 10.2, con sus identidades permitidas. Una prueba compara las rutas registradas en la aplicación con la matriz y falla si una ruta protegida no figura en ella, y comprueba que las operaciones de la sección 7 y las filas de la matriz son las mismas. La política de una ruta nueva se registra en la sección 7 y en la matriz antes de implementarla.
+- La comprobación de que la API key se ignora, que la viñeta de las rutas con identidad de servicio exige en una ruta humana representativa, se extiende a todas las rutas humanas protegidas implementadas de la matriz: con la API key sola responden 401 (con una clave válida, inválida o vacía) y, junto a un JWT, se evalúa solo el JWT. La API key no sustituye al JWT en ninguna ruta humana.
+- La identidad de servicio solo tiene permiso en las cuatro operaciones de la sección 10.2 (`GET /api/shipments?status=pending`, `GET /api/shipments?status=in_transit`, `POST /api/shipments/{id}/assign` y `PATCH /api/shipments/{id}/risk`). Una prueba recorre las rutas implementadas de la matriz con la API key válida sola y comprueba que solo esas cuatro operaciones la aceptan, que cualquier otra responde 401 (ruta humana) o 403 (`GET /api/shipments` sin `status` o con un estado distinto de `pending` e `in_transit`) y que no existe una quinta operación autorizada.
 - `GET /api/shipments` tiene pruebas del orden `orders.created_at` ascendente con desempate por `shipments.id` ascendente, con valores de `created_at` explícitos y con y sin filtro `status`. Antes de implementarlo se verificó en cada base de datos que no hay pedidos con `created_at` nulo, con el recuento registrado (sección 7).
 - La respuesta de `GET /api/shipments` (sección 7) tiene pruebas de: es `list[ShipmentListOut]` y cada elemento conserva los campos de `ShipmentOut` e incluye `assigned_at` (igual a `Shipment.assigned_at` y `null` en un Shipment `pending`) y `priority` (igual a `Order.priority` del Order relacionado); con `status=in_transit` cada elemento trae `id`, `assigned_at`, `estimated_delivery` y `priority`; con una fecha almacenada conocida, el valor devuelto, interpretado como UTC, es el almacenado, sin desplazamiento de zona, y el texto de cada fecha de la lista es igual al que devuelve `ShipmentOut` para el mismo valor; el orden y el filtro `?status=` no cambian; y la respuesta de `GET /api/shipments/{id}`, `PATCH /api/shipments/{id}/status` y `PATCH /api/shipments/{id}/risk` sigue siendo `ShipmentOut`, sin `priority` y sin los campos que `ShipmentListOut` añade. Mientras no se defina la serialización UTC con zona explícita, ninguna prueba exige ni descarta un sufijo `Z` ni otro designador de zona; la prueba de contrato de esa serialización se añade al definirla.
 - La convención temporal de las columnas `timestamp` (sección 6) tiene pruebas contra un PostgreSQL desechable de que cada columna que la aplicación escribe (`created_at`, `orders.created_at`, `assigned_at`, `estimated_delivery` y `actual_delivery`) se almacena como UTC sin zona: con la zona de la sesión de PostgreSQL en UTC y con ella en otra zona (por ejemplo `America/Bogota`), la lectura del valor con SQL directo da la misma fecha y hora UTC; un valor con zona distinta de UTC se convierte a UTC antes de guardarse; y un valor leído por la API, interpretado como UTC, coincide con el almacenado. Mientras estas pruebas no se hayan ejecutado, la convención no se da por implementada. Las pruebas en SQLite complementan, no sustituyen.
