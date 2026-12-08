@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.deps import get_current_user
+from app.deps import get_current_user, require_admin_identity
 from app.models import User, Vehicle
 from app.schemas import VehicleOut, VehicleStatusUpdate
 
@@ -24,7 +24,7 @@ def update_vehicle_status(
     vehicle_id: uuid.UUID,
     payload: VehicleStatusUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_identity),
 ):
     vehicle = db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
     if vehicle is None:
