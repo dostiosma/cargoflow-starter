@@ -189,6 +189,20 @@ VALID_SHIPMENT_TRANSITIONS = {
 }
 
 
+# Un unico 403 para actualizar el estado de un envio (seccion 7, «PATCH /api/shipments/{id}/status —
+# autorizacion y respuestas»): el mismo codigo, texto y cabeceras para un envio ajeno, un envio
+# inexistente, un Shipment pending sin conductor, un usuario driver sin Driver asociado y un rol que
+# no es admin ni driver. Quien lo recibe no puede distinguir entre ellos.
+SHIPMENT_STATUS_FORBIDDEN_DETAIL = "No tiene permiso para actualizar este envio"
+
+
+def _shipment_status_forbidden() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=SHIPMENT_STATUS_FORBIDDEN_DETAIL,
+    )
+
+
 @router.patch("/{shipment_id}/status", response_model=ShipmentOut)
 def update_shipment_status(
     shipment_id: uuid.UUID,
@@ -196,12 +210,59 @@ def update_shipment_status(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """Actualiza el estado de un envio (secciones 6, 7, 10.2 y 10.4 del master spec).
+
+    Ruta humana (seccion 10.4): usa get_current_user, que solo lee `Authorization`; la API key de
+    servicio se ignora siempre (sola: 401; junto a un JWT se evalua solo el JWT) y esta ruta no es
+    de las cuatro operaciones de la identidad de servicio (seccion 10.2). Orden de resolucion:
+
+    1. Credencial ausente o invalida: 401 (dependencia).
+    2. Autorizacion por rol (lista de permitidos), ANTES de consultar la existencia del envio:
+       - admin: cualquier Shipment.
+       - driver: solo los suyos (Shipment.driver_id == Driver.id de su usuario). Un envio ajeno, uno
+         inexistente, un Shipment pending (driver_id NULL) y un driver sin Driver asociado dan el
+         mismo 403: el driver nunca averigua si un envio ajeno existe ni en que estado esta.
+       - cualquier otro rol: 403, sin heredar permisos de admin.
+    3. Shipment inexistente: 404 (solo lo ve un admin).
+    4. Transicion no valida: 400. Solo assigned -> in_transit e in_transit -> delivered.
+    5. Transicion valida: 200 con ShipmentOut.
+
+    Un 403 no bloquea la fila del Shipment ni revela su existencia o estado.
+    Para un driver con Driver asociado se comprueba la propiedad mediante una lectura sin bloqueo.
+    La propiedad no depende del estado: la fija driver_id, que solo se escribe una vez, al asignar.
+    """
+    if current_user.role == UserRole.admin:
+        is_admin = True
+    elif current_user.role == UserRole.driver:
+        is_admin = False
+        # drivers.user_id es UNIQUE (seccion 6): scalar() da None sin Driver asociado y falla en voz
+        # alta si hubiera mas de una fila, en lugar de elegir una en silencio.
+        own_driver_id = db.query(Driver.id).filter(Driver.user_id == current_user.id).scalar()
+        # Guarda explicita (igual que en el detalle): un Shipment pending tiene driver_id NULL y un
+        # driver sin Driver tiene own_driver_id None; sin ella ambos «coincidirian» (`driver_id ==
+        # None` se emite como `IS NULL`) y se concederia acceso a todos los envios sin asignar.
+        if own_driver_id is None:
+            raise _shipment_status_forbidden()
+        # Propiedad y existencia en una sola consulta, SIN bloqueo: sin fila no se sabe (ni se dice)
+        # cual de las dos fallo. Un 403 nunca toma el bloqueo de un envio ajeno, asi que un driver
+        # tampoco puede retener ni observar por latencia la fila de un envio que no es suyo.
+        owned = (
+            db.query(Shipment.id)
+            .filter(Shipment.id == shipment_id, Shipment.driver_id == own_driver_id)
+            .first()
+        )
+        if owned is None:
+            raise _shipment_status_forbidden()
+    else:
+        raise _shipment_status_forbidden()
+
     # Decision de implementacion (no es un requisito textual del Spec):
     # bloquear la fila del Shipment antes de validar la transicion, con el
     # mismo patron que assign_shipment (Block 4). Asi, dos PATCH concurrentes
     # sobre el mismo shipment no validan ambos contra el mismo estado de
     # partida: el segundo espera, relee el estado ya actualizado y se valida
-    # contra ese.
+    # contra ese. La comprobacion de propiedad anterior no altera este
+    # bloqueo ni el orden de bloqueos de la seccion 6.
     shipment = (
         db.query(Shipment)
         .filter(Shipment.id == shipment_id)
@@ -209,6 +270,10 @@ def update_shipment_status(
         .first()
     )
     if shipment is None:
+        # Un admin ve el 404. Un driver solo llega aqui con un envio que acaba de comprobarse como
+        # suyo (los Shipment no se eliminan), pero si ocurriera no se le revela la inexistencia.
+        if not is_admin:
+            raise _shipment_status_forbidden()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Envio no encontrado")
 
     if VALID_SHIPMENT_TRANSITIONS.get(shipment.status) != payload.status:
