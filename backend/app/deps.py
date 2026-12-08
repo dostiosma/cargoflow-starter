@@ -95,6 +95,29 @@ def get_current_user(
     return authenticate_jwt_user(token, db)
 
 
+def require_admin_identity(current_user: User = Depends(get_current_user)) -> User:
+    """Ruta humana restringida a admin (secciones 7, 10.2 y 10.4): solo un JWT de admin continua.
+
+    Reutiliza get_current_user, que solo lee `Authorization`: no declara ni lee X-N8N-API-Key, asi
+    que la API key de servicio se ignora siempre (sola: 401; junto a un JWT se evalua solo el JWT) y
+    la identidad de servicio no tiene permiso aqui. No sustituye a require_admin_or_service_identity
+    (rutas dobles, que si admiten la identidad de servicio) ni modifica get_current_user.
+
+    Resolucion: credencial ausente o invalida, 401 (la dependencia anterior); JWT valido de un
+    usuario cuyo rol no es `admin`, 403. Es una lista de permitidos: solo `UserRole.admin` pasa, de
+    modo que un driver (con o sin Driver asociado) y cualquier rol desconocido, o uno que se anada
+    sin actualizar este contrato, reciben 403 sin heredar permisos. Como es una dependencia, el rol
+    se decide antes de que la ruta consulte el recurso: un usuario que no es admin recibe el mismo
+    403 exista o no el pedido, y el 404 solo lo ve un admin. Devuelve el usuario admin.
+    """
+    if current_user.role != UserRole.admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Esta ruta esta reservada a administradores",
+        )
+    return current_user
+
+
 def get_n8n_service(
     x_n8n_api_key: str | None = Header(
         default=None, alias="X-N8N-API-Key"

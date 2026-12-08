@@ -5,7 +5,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.deps import get_current_user
+from app.deps import get_current_user, require_admin_identity
 from app.events import publish_shipment_status_changed
 from app.fifo import (
     FIFO_FAILURES,
@@ -67,7 +67,7 @@ def create_order(
 @router.get("", response_model=list[OrderOut])
 def list_orders(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_identity),
 ):
     return db.query(Order).order_by(Order.created_at.desc()).all()
 
@@ -76,7 +76,7 @@ def list_orders(
 def get_order(
     order_id: uuid.UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_identity),
 ):
     order = db.query(Order).filter(Order.id == order_id).first()
     if order is None:
