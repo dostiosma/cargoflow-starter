@@ -27,7 +27,7 @@ def create_order(
     payload: OrderCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_identity),
 ):
     try:
         # Punto de serializacion de la cola FIFO (seccion 6 del master spec): lo PRIMERO, antes de
@@ -110,7 +110,7 @@ def update_order_status(
     order_id: uuid.UUID,
     payload: OrderStatusUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_identity),
 ):
     """Cancelacion administrativa (seccion 6 y 7 del master spec).
 
