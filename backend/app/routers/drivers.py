@@ -5,7 +5,7 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.deps import get_current_user
+from app.deps import get_current_user, require_admin_identity
 from app.models import Driver, OrderStatus, Shipment, User, UserRole
 from app.operating_day import operating_day_bounds_utc
 from app.schemas import DriverOut, DriverRouteShipmentOut
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/drivers", tags=["drivers"])
 @router.get("", response_model=list[DriverOut])
 def list_drivers(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_identity),
 ):
     return db.query(Driver).order_by(Driver.name).all()
 
