@@ -303,6 +303,7 @@ Backend, base de datos y el contrato de API JSON: **snake_case**, siempre. El fr
 | Método | Ruta | Descripción | Usado por |
 |---|---|---|---|
 | POST | /api/auth/login | Login, devuelve JWT | React, Flutter |
+| GET | /health | Liveness público de infraestructura: responde `{"status": "ok"}` sin credenciales (contrato abajo) | Infraestructura (liveness) |
 | GET | /api/auth/me | Contexto del usuario autenticado (contrato abajo) | Flutter |
 | GET | /api/orders | Listar pedidos; solo admin (sección 10.2) | React |
 | POST | /api/orders | Crear pedido (crea también su Shipment asociado, misma transacción y dentro del punto de serialización de la cola, sección 6; después del commit se programa el aviso a n8n definido en la sección 9); solo admin (sección 10.2) | React |
@@ -324,6 +325,17 @@ El aviso de pedido creado a n8n no es un endpoint de FastAPI: es una llamada sal
 La columna «Usado por» indica el cliente previsto de cada ruta, no un permiso; quién puede ejecutarla lo define la matriz de la sección 10.2. Un cliente previsto que no tiene permiso en esa matriz no puede ejecutar la ruta: hoy es el caso de WF3 (n8n) en `GET /api/reports/daily`. Esta columna no amplía la identidad de servicio ni añade operaciones a las cuatro de la sección 10.2.
 
 Ningún chat/agente inventa un endpoint o campo que no esté en esta tabla. Si hace falta uno nuevo, se agrega aquí primero.
+
+Las rutas de documentación automática de FastAPI (`/docs`, `/redoc` y `/openapi.json`) no son endpoints de negocio: no figuran en esta tabla ni en la matriz de la sección 10.2, y este documento no define su exposición.
+
+### `GET /health` — liveness público de infraestructura
+
+Endpoint público de infraestructura: sirve para comprobar que el proceso de FastAPI está vivo (liveness). No es una operación de negocio ni de servicio.
+
+- Respuesta: 200 con el cuerpo `{"status": "ok"}` y ningún otro campo.
+- Es público (sección 10.2): no exige credencial y no evalúa `Authorization` ni `X-N8N-API-Key`. Ninguna credencial presente, válida, inválida o vacía, cambia el resultado, y la ruta no responde 401, 403 ni 503.
+- No consulta la base de datos, Redis ni n8n: responde 200 aunque alguno no esté disponible. Comprueba que el proceso responde, no que sus dependencias funcionen (no es una comprobación de readiness).
+- No amplía la identidad de servicio: sigue limitada a las cuatro operaciones de la sección 10.2, y `GET /health` no es una quinta (no necesita permiso porque es pública).
 
 ### `PATCH /api/orders/{id}/status` — cancelación y orden de resolución
 
@@ -886,6 +898,7 @@ Cada operación de la sección 7 admite únicamente las identidades marcadas en 
 | Operación | Público | admin | driver | Identidad de servicio |
 |---|---|---|---|---|
 | `POST /api/auth/login` | Sí | — | — | — |
+| `GET /health` | Sí | — | — | — |
 | `GET /api/auth/me` | No | Sí | Sí | No |
 | `GET /api/orders` | No | Sí | No | No |
 | `POST /api/orders` | No | Sí | No | No |
@@ -902,6 +915,7 @@ Cada operación de la sección 7 admite únicamente las identidades marcadas en 
 | `GET /api/drivers/{id}/shipments` | No | Sí | Propios | No |
 | `GET /api/reports/daily` | No | Sí | Por definir | No |
 
+- `GET /health` es un endpoint público de infraestructura (liveness, sección 7): no exige credencial, por lo que sus tres columnas de identidad no aplican (`—`). No es una operación de servicio ni una quinta operación de la identidad de servicio.
 - `GET /api/reports/daily` no está implementada: su fila fija desde ahora que el admin tiene permiso (sección 3), que el del driver queda por definir y que la identidad de servicio no tiene permiso. Esta matriz no amplía la identidad de servicio ni añade una quinta operación: WF3 (sección 9) no puede activarse hasta que se documente una forma autorizada de consultar esta ruta.
 - La política de una ruta nueva (sus identidades permitidas) se registra en la sección 7 y en esta matriz antes de implementarla.
 
