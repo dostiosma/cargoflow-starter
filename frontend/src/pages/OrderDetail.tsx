@@ -58,6 +58,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import axios from 'axios'
 import { Button } from '@/components/ui/button'
+import { formatApiDateTime } from '@/lib/utcDate'
 import { listDrivers } from '@/services/drivers'
 import { cancelOrder, getOrder } from '@/services/orders'
 import { getShipment, listShipments } from '@/services/shipments'
@@ -369,9 +370,11 @@ function OrderDetailView({ id }: { id: string | undefined }) {
             <p className="text-sm">Vehículo: {shipmentInfo.vehicleLabel}</p>
             <p className="text-sm">Conductor: {shipmentInfo.driverLabel}</p>
             <p className="text-sm">
-              Entrega estimada: {shipmentInfo.shipment.estimated_delivery ?? '—'}
+              Entrega estimada: {formatApiDateTime(shipmentInfo.shipment.estimated_delivery) ?? '—'}
             </p>
-            <p className="text-sm">Entrega real: {shipmentInfo.shipment.actual_delivery ?? '—'}</p>
+            <p className="text-sm">
+              Entrega real: {formatApiDateTime(shipmentInfo.shipment.actual_delivery) ?? '—'}
+            </p>
             <p className="text-sm">
               Riesgo de retraso: {shipmentInfo.shipment.delay_risk_score ?? '—'}
             </p>

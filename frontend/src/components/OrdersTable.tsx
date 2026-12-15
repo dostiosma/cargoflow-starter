@@ -3,9 +3,15 @@
  * campos reales de `Order` (backend/app/schemas.py::OrderOut) — sin
  * inventar columnas, sin acciones. `id` se usa como key y como
  * destino del link a /orders/:id, no se muestra como columna.
+ *
+ * `created_at` puede llegar como texto UTC sin designador de zona (la serialización UTC explícita
+ * está pendiente de definir, master spec sección 6): se interpreta como UTC y se
+ * presenta en America/Bogota vía @/lib/utcDate (master spec, sección 6). Nunca se parsea
+ * con `new Date(texto)`: eso lo leería en la zona local del navegador.
  */
 
 import { Link } from 'react-router-dom'
+import { PRESENTATION_ZONE_LABEL, formatApiDate } from '@/lib/utcDate'
 import type { Order } from '@/types/orders'
 
 export function OrdersTable({ orders }: { orders: Order[] }) {
@@ -18,7 +24,7 @@ export function OrdersTable({ orders }: { orders: Order[] }) {
           <th className="py-2 pr-4 font-normal">Destino</th>
           <th className="py-2 pr-4 font-normal">Prioridad</th>
           <th className="py-2 pr-4 font-normal">Estado</th>
-          <th className="py-2 font-normal">Creado</th>
+          <th className="py-2 font-normal">Creado ({PRESENTATION_ZONE_LABEL})</th>
         </tr>
       </thead>
       <tbody>
@@ -33,7 +39,7 @@ export function OrdersTable({ orders }: { orders: Order[] }) {
             <td className="py-2 pr-4">{order.destination_address}</td>
             <td className="py-2 pr-4">{order.priority}</td>
             <td className="py-2 pr-4">{order.status}</td>
-            <td className="py-2">{new Date(order.created_at).toLocaleDateString()}</td>
+            <td className="py-2">{formatApiDate(order.created_at) ?? '—'}</td>
           </tr>
         ))}
       </tbody>
