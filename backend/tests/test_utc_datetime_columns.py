@@ -4,7 +4,9 @@
   `impl` interno de los tipos decorados, de modo que una columna futura declarada con DateTime, con
   otro TypeDecorator que envuelva a DateTime o con DateTime(timezone=True) hace fallar la prueba.
 * Regresion ORM/API sobre SQLite: lo que escriben los endpoints y los defaults queda como UTC sin
-  zona, tambien cuando el reloj de la aplicacion produce un valor con zona distinta de UTC.
+  zona, tambien cuando el reloj de la aplicacion produce un valor con zona distinta de UTC, y lo
+  que devuelve la API es ese instante UTC con sufijo `Z` (spec, secciones 6, 7 y 14; la prueba
+  completa del contrato de serializacion esta en test_utc_serialization.py).
 
 SQLite complementa, no sustituye, a T3-K (PostgreSQL desechable, pg_concurrency).
 """
@@ -203,9 +205,13 @@ def clock_returning(instant):
 
 
 def as_utc(text):
-    """Texto de fecha de la API interpretado como UTC, lleve o no designador (spec, seccion 6)."""
-    parsed = datetime.fromisoformat(text)
-    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    """Texto de fecha de la API interpretado como instante UTC.
+
+    Contrato (spec, secciones 6 y 7): el texto SIEMPRE lleva el sufijo `Z`; un texto sin designador
+    ya no es una respuesta valida de la API y hace fallar la prueba.
+    """
+    assert text.endswith("Z"), f"la API debe devolver el instante UTC con sufijo Z: {text!r}"
+    return datetime.fromisoformat(text).astimezone(UTC)
 
 
 def test_assign_and_terminal_state_store_utc_even_if_the_clock_returns_another_zone(
@@ -237,10 +243,14 @@ def test_assign_and_terminal_state_store_utc_even_if_the_clock_returns_another_z
     assert shipment.estimated_delivery == (INSTANT + timedelta(hours=4)).replace(tzinfo=None)
     assert shipment.actual_delivery == DELIVERED.replace(tzinfo=None)
 
-    # lo que devuelve la API, interpretado como UTC, es lo almacenado (no se exige ni se descarta una Z)
+    # lo que devuelve la API es lo almacenado, expresado como instante UTC con sufijo Z
     listing = client.get("/api/shipments?status=delivered", headers=auth_headers)
     assert listing.status_code == 200
     item = next(row for row in listing.json() if row["id"] == str(shipment.id))
     assert as_utc(item["assigned_at"]) == INSTANT
     assert as_utc(item["estimated_delivery"]) == INSTANT + timedelta(hours=4)
     assert as_utc(item["actual_delivery"]) == DELIVERED
+    # texto exacto del contrato, con los seis digitos de microsegundos
+    assert item["assigned_at"] == "2026-01-15T15:00:00.123456Z"
+    assert item["estimated_delivery"] == "2026-01-15T19:00:00.123456Z"
+    assert item["actual_delivery"] == "2026-01-15T18:30:00.654321Z"

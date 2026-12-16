@@ -4,8 +4,8 @@ Alcance de este archivo: SOLO la forma de la respuesta del listado (ShipmentList
 filtro, y la regresion de las demas rutas de shipments. No cubre autenticacion de n8n ni
 restricciones de driver (bloque aparte), ni la convencion temporal UTC contra PostgreSQL (seccion 6
 y seccion 14): aqui solo se comprueba, en SQLite, que el valor devuelto interpretado como UTC es el
-almacenado y que el listado no define un formato de fecha propio. Ninguna prueba exige ni descarta un
-sufijo `Z` u otro designador de zona (serializacion UTC explicita pendiente de definir, seccion 6).
+almacenado y que el listado no define un formato de fecha propio. El contrato de serializacion UTC
+explicita (instante UTC con sufijo `Z`, secciones 6, 7 y 14) se prueba en test_utc_serialization.py.
 """
 
 import re
@@ -24,6 +24,7 @@ from app.models import (
     VehicleStatus, VehicleType,
 )
 from app.schemas import ShipmentListOut, ShipmentOut
+from app.utc_serialization import UtcTimestamp
 
 # Contrato fijado de forma literal (no derivado de los esquemas) para que un cambio accidental de
 # ShipmentOut o de ShipmentListOut rompa la prueba.
@@ -146,10 +147,11 @@ def test_schema_fields_are_shipment_out_plus_two_required_fields():
         assert listed.annotation == original.annotation, name
         assert listed.is_required() == original.is_required(), name
         assert listed.default == original.default, name
-    # assigned_at: `datetime | None` SIN default (la clave debe estar siempre presente, aunque sea null)
+    # assigned_at: `datetime | None` SIN default (la clave debe estar siempre presente, aunque sea null);
+    # el `datetime` es ahora `UtcTimestamp` (datetime con serializacion UTC explicita, secciones 6 y 7)
     assigned_at = ShipmentListOut.model_fields["assigned_at"]
     assert assigned_at.is_required()
-    assert assigned_at.annotation == datetime | None
+    assert assigned_at.annotation == UtcTimestamp | None
     # priority sale de Order.priority con el tipo ya existente del proyecto
     priority = ShipmentListOut.model_fields["priority"]
     assert priority.is_required()
@@ -263,7 +265,8 @@ def test_assigned_at_comes_from_shipment_and_estimated_delivery_is_kept(client, 
 
 def test_assigned_at_is_serialized_like_the_other_dates(client, auth_headers, db_session):
     # Seccion 7: ShipmentListOut serializa las fechas igual que ShipmentOut, sin formato propio.
-    # Con el mismo instante en ambos campos el texto debe coincidir. No se asume ningun sufijo `Z`.
+    # Con el mismo instante en ambos campos el texto debe coincidir (el sufijo `Z` lo exige
+    # test_utc_serialization.py).
     instant = datetime(2026, 3, 15, 13, 45, 30)
     shipment = _seed(
         db_session, OrderStatus.delivered, assigned_at=instant, estimated_delivery=instant, actual_delivery=instant,

@@ -1,9 +1,9 @@
 import uuid
-from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.models import OrderPriority, OrderStatus, UserRole
+from app.utc_serialization import UtcTimestamp
 
 
 class LoginRequest(BaseModel):
@@ -23,7 +23,7 @@ class UserOut(BaseModel):
     id: uuid.UUID
     email: str
     role: str
-    created_at: datetime
+    created_at: UtcTimestamp
 
 
 class MeOut(BaseModel):
@@ -55,7 +55,7 @@ class OrderOut(BaseModel):
     destination_address: str
     priority: OrderPriority
     status: OrderStatus
-    created_at: datetime
+    created_at: UtcTimestamp
 
 
 from app.models import VehicleStatus, VehicleType
@@ -112,8 +112,8 @@ class ShipmentOut(BaseModel):
     order_id: uuid.UUID
     vehicle_id: uuid.UUID | None = None
     driver_id: uuid.UUID | None = None
-    estimated_delivery: datetime | None = None
-    actual_delivery: datetime | None = None
+    estimated_delivery: UtcTimestamp | None = None
+    actual_delivery: UtcTimestamp | None = None
     status: ShipmentStatus
     delay_risk_score: float | None = None
 
@@ -133,11 +133,11 @@ class ShipmentListOut(BaseModel):
     order_id: uuid.UUID
     vehicle_id: uuid.UUID | None = None
     driver_id: uuid.UUID | None = None
-    estimated_delivery: datetime | None = None
-    actual_delivery: datetime | None = None
+    estimated_delivery: UtcTimestamp | None = None
+    actual_delivery: UtcTimestamp | None = None
     status: ShipmentStatus
     delay_risk_score: float | None = None
-    assigned_at: datetime | None
+    assigned_at: UtcTimestamp | None
     priority: OrderPriority
 
 
@@ -174,7 +174,7 @@ class DriverRouteShipmentOut(BaseModel):
 
     id: uuid.UUID
     status: ShipmentStatus
-    assigned_at: datetime
-    estimated_delivery: datetime
-    actual_delivery: datetime | None
+    assigned_at: UtcTimestamp
+    estimated_delivery: UtcTimestamp
+    actual_delivery: UtcTimestamp | None
     order: DriverRouteOrderOut
