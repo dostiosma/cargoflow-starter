@@ -3,15 +3,15 @@
  * «Convención temporal de las columnas `timestamp`» y «Presentación y precisión en React»).
  *
  * Contrato:
- * - Todo valor leído es un instante UTC. Un texto SIN designador de zona se interpreta como UTC.
- *   Esta forma se verificó en una prueba de extremo a extremo contra la base PostgreSQL local:
- *   `orders.created_at`, `shipments.assigned_at` y `shipments.estimated_delivery` coincidieron
- *   exactamente entre SQL y HTTP; `shipments.actual_delivery` fue `null`. La respuesta HTTP
- *   probada no incluía `Z` ni offset. La comprobación cubrió una fila concreta y no demuestra
- *   todos los registros ni otros entornos.
- *   Se aceptan también `Z`, `+00:00` y cualquier offset `±HH:MM` / `±HHMM`, porque la
- *   serialización UTC explícita sigue pendiente de definir y este código debe admitirla cuando
- *   se defina.
+ * - Todo valor leído es un instante UTC. FastAPI devuelve las fechas no nulas con el sufijo `Z`
+ *   (master spec, sección 6, «Serialización de las respuestas HTTP»): es la forma que este código
+ *   recibe. Se verificó con una consulta HTTP real al backend Docker reconstruido desde el commit
+ *   98d790d: `assigned_at` y `estimated_delivery` terminaban en `Z` y `actual_delivery` era `null`.
+ *   Fue una consulta concreta: no demuestra todos los registros ni otros entornos. Con
+ *   microsegundos iguales a cero la API puede omitir la fracción.
+ *   Un texto SIN designador de zona (dato heredado o fuente externa) se sigue interpretando como
+ *   UTC, como exige el spec para esos casos de compatibilidad. Se aceptan también `+00:00` y
+ *   cualquier offset `±HH:MM` / `±HHMM`.
  * - NO se usa `new Date(texto)`: JavaScript trata como hora LOCAL un texto sin zona, así que el
  *   instante dependería de la zona del navegador. El instante se calcula a partir de los
  *   componentes del texto. Este archivo es el único lugar de `src` donde se permite construir una

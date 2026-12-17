@@ -4,10 +4,10 @@
  * inventar columnas, sin acciones. `id` se usa como key y como
  * destino del link a /orders/:id, no se muestra como columna.
  *
- * `created_at` puede llegar como texto UTC sin designador de zona (la serialización UTC explícita
- * está pendiente de definir, master spec sección 6): se interpreta como UTC y se
- * presenta en America/Bogota vía @/lib/utcDate (master spec, sección 6). Nunca se parsea
- * con `new Date(texto)`: eso lo leería en la zona local del navegador.
+ * `created_at` llega como texto UTC con sufijo `Z` (master spec, sección 6, «Serialización de las
+ * respuestas HTTP»); un texto sin designador de zona (dato heredado o fuente externa) también se
+ * interpreta como UTC. Se presenta en America/Bogota vía @/lib/utcDate (master spec, sección 6).
+ * Nunca se parsea con `new Date(texto)`: eso lo leería en la zona local del navegador.
  */
 
 import { Link } from 'react-router-dom'

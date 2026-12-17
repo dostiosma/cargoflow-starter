@@ -811,11 +811,15 @@ WF2 registra cada resultado de esta subsección en su ejecución de n8n (registr
 
 ### Prototipo parcial de WF2
 
-La instancia de n8n comprobada es la versión 2.34.4. La comprobación realizada informó cero workflows procesados. Este resultado no permite determinar cuántos workflows están configurados o activos. El estado de cualquier posible prototipo de WF2 permanece sin verificar.
+La instancia de n8n comprobada es la versión 2.34.4. Una primera comprobación informó cero workflows procesados; ese resultado no permitía determinar cuántos workflows estaban configurados o activos. Una comprobación posterior encontró en la instancia un prototipo parcial de WF2 con dos nodos: un Schedule Trigger configurado cada 15 minutos y un HTTP Request que envía un `PATCH` con una credencial Header Auth y el cuerpo `delay_risk_score: 0.75` a un Shipment concreto.
 
-Todo workflow que se presente como prototipo de WF2 (en una instancia o en una copia) no es el WF2 de esta sección y no se declara, exporta ni versiona como WF2. Se mantiene separado del WF2 final hasta que se audite.
+**Evidencia de la ejecución manual.** La ejecución manual terminó correctamente. FastAPI respondió con el Shipment actualizado y una consulta `GET` posterior devolvió `delay_risk_score: 0.75`, de modo que la persistencia queda confirmada a través de la API. Esa es toda la evidencia obtenida. No se observó ninguna ejecución disparada por el Schedule Trigger ni ningún evento `risk_alert` (con un score superior a 0.7, FastAPI intenta publicarlo tras el commit, de forma best-effort, sección 8; ese intento no se ha verificado), no hay una exportación versionada del prototipo y no se ha registrado si el workflow está publicado o activado.
 
-**Auditoría.** Antes de decidir si ese prototipo se completa o se reemplaza, se audita contra este documento. El resultado, con el estado de cada criterio (cumple, cumple en parte o no cumple) y las diferencias encontradas, se registra en el README de `automation/`. Criterios:
+**El prototipo no satisface el contrato completo de WF2.** Solo ejercita `PATCH /api/shipments/{id}/risk` con un valor constante sobre un Shipment fijo. Con esos dos nodos no consulta `GET /api/shipments?status=in_transit` ni valida la lista, no calcula `delay_risk_score` con la fórmula de la sección 6 (0.75 es un valor fijo, no un resultado), no captura el instante de referencia, no aplica «Datos válidos para el cálculo de WF2» ni la política de «Errores de FastAPI en WF2», y no comprueba que la respuesta del `PATCH` devuelva el mismo `id` y un `delay_risk_score` igual al enviado. WF2 completo no está implementado ni exportado. Siguen pendientes las pruebas de lógica aislada y de integración de WF2 y la comprobación de la interpretación UTC en n8n (sección 14); este prototipo no sustituye ninguna de ellas.
+
+Todo workflow que se presente como prototipo de WF2 (en una instancia o en una copia), incluido este, no es el WF2 de esta sección y no se declara, exporta ni versiona como WF2. Se mantiene separado del WF2 final.
+
+**Auditoría.** El prototipo se audita contra este documento antes de decidir si se completa o se reemplaza. El resultado, con el estado de cada criterio (cumple, cumple en parte o no cumple) y las diferencias encontradas, se registra en el README de `automation/`, que contiene la auditoría del prototipo descrito arriba. Criterios:
 
 | Criterio | Fuente |
 |---|---|
@@ -823,11 +827,11 @@ Todo workflow que se presente como prototipo de WF2 (en una instancia o en una c
 | Consulta `GET /api/shipments?status=in_transit` con `X-N8N-API-Key` | Secciones 9 y 10.2 |
 | Calcula `delay_risk_score` con la fórmula del MVP | Sección 6 |
 | Persiste con `PATCH /api/shipments/{id}/risk` y un body válido | Sección 7 |
-| No escribe en PostgreSQL ni publica eventos: `risk_alert` lo publica FastAPI | Secciones 4, 8 y 9 |
+| n8n no accede directamente a PostgreSQL ni publica eventos directamente: `risk_alert` lo publica FastAPI | Secciones 4, 8 y 9 |
 | Usa únicamente las rutas autorizadas a la identidad de servicio | Sección 10.2 |
 | Las credenciales están en el sistema de credenciales de n8n y no en nodos ni parámetros | Sección 10.3 |
 
-**Resultado.** Tras la auditoría, ese prototipo se completa o se reemplaza. La exportación de WF2 se versiona solo cuando el workflow cumple el contrato completo de esta sección y supera la comprobación de credenciales de «Exportaciones de workflows y configuración inicial de n8n». Mientras tanto, un prototipo no cuenta como WF2 en la Definition of Done. Si se conserva una copia del prototipo para la auditoría, se identifica expresamente como prototipo, no ocupa el lugar de la exportación de WF2 y cumple las mismas reglas sobre credenciales.
+**Resultado.** Tras la auditoría, ese prototipo se completa o se reemplaza; la auditoría registrada en el README confirma que no cumple el contrato completo y la decisión entre ambas opciones está pendiente. La exportación de WF2 se versiona solo cuando el workflow cumple el contrato completo de esta sección y supera la comprobación de credenciales de «Exportaciones de workflows y configuración inicial de n8n». Mientras tanto, un prototipo no cuenta como WF2 en la Definition of Done. Si se conserva una copia del prototipo para la auditoría, se identifica expresamente como prototipo, no ocupa el lugar de la exportación de WF2 y cumple las mismas reglas sobre credenciales.
 
 ### Exportaciones de workflows y configuración inicial de n8n
 
