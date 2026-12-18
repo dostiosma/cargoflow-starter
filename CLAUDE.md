@@ -7,7 +7,7 @@ Este archivo se carga automáticamente al inicio de cada sesión de Claude Code 
 
 ## Convenciones
 - snake_case en backend, base de datos y payloads de API (sección 6 del spec)
-- FastAPI es el único dueño de la lógica de negocio; Node.js y n8n orquestan, nunca deciden (sección 4)
+- FastAPI controla la persistencia, PostgreSQL, las transacciones, la autorización, la selección de recursos y las transiciones de estado; Node.js orquesta, nunca decide; n8n ejecuta exclusivamente los cálculos y las reglas de automatización que el spec le delega de forma expresa (por ejemplo, el riesgo de WF2), sin duplicar reglas de FastAPI, sin elegir vehículos ni conductores, sin escribir en la base de datos y sin publicar eventos (sección 4)
 - Commits convencionales: `feat:`, `fix:`, `docs:`, `chore:`
 
 ## Cómo trabajar aquí
