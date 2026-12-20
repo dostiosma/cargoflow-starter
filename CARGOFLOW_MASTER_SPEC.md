@@ -799,10 +799,153 @@ WF2 se construye con nodos de n8n de responsabilidades separadas:
 Reglas:
 - Las llamadas HTTP las hacen exclusivamente los nodos HTTP Request, con la credencial Header Auth de n8n (`X-N8N-API-Key`, secciones 9 y 10.3). Un nodo Code nunca realiza HTTP, nunca accede a credenciales y no contiene secretos. n8n no accede a PostgreSQL (sección 4).
 - Los nodos Code se limitan a capturar el reloj, validar, calcular y clasificar. Un fragmento de código no importa archivos: contiene todas las funciones auxiliares que usa.
+- Los nodos que el cableado necesite además de los de la tabla (por ejemplo, un nodo condicional que conduzca la acción `detener` hacia Stop And Error, o la división de una lista en ítems para Loop Over Items) no contienen reglas de WF2 y no son fragmentos canónicos. Su existencia y su configuración se verifican al construir la exportación («Verificación pendiente de WF2 en n8n»); si cambian la tabla anterior, se documentan aquí antes de implementarse.
 - No se envían `PATCH` en paralelo.
 - **Reloj inyectado.** La lógica pura (validación, cálculo y clasificación) no lee el reloj: recibe el instante de referencia como parámetro, en microsegundos enteros, y ninguna de sus funciones llama a `Date.now()`. El único `Date.now()` de WF2 está en el nodo Code «referencia» y se invoca una sola vez por ejecución; su resultado, convertido a microsegundos, viaja a los demás nodos como dato («Reloj»).
 - Un elemento de n8n es JSON y JSON no representa `BigInt`: los instantes y las duraciones en microsegundos viajan entre nodos como enteros decimales en cadena y cada nodo Code los convierte a `BigInt` («Verificación pendiente de WF2 en n8n»).
-- **Fuente canónica.** La lógica de los nodos Code se mantiene, como fragmentos, en `automation/wf2/wf2-logic.js`. En la exportación JSON de WF2, cada nodo Code contiene el mismo texto que su fragmento canónico. Las pruebas extraen el código real de los nodos Code de la exportación, comprueban que coincide exactamente con los fragmentos canónicos y ejecutan el código extraído: no basta con probar una copia independiente. Un cambio de la lógica se hace en el fragmento canónico y se vuelve a exportar («Exportaciones de workflows y configuración inicial de n8n»).
+- **Fuente canónica.** La lógica de los nodos Code se mantiene, como fragmentos, en `automation/wf2/wf2-logic.js`. En la exportación JSON de WF2, cada nodo Code contiene el mismo texto que su fragmento canónico. Las pruebas extraen el código real de los nodos Code de la exportación, comprueban que coincide exactamente con los fragmentos canónicos y ejecutan el código extraído: no basta con probar una copia independiente. Un cambio de la lógica se hace en el fragmento canónico y se vuelve a exportar («Exportaciones de workflows y configuración inicial de n8n»). La estructura del archivo y los datos de entrada y de salida de cada fragmento están en «Contrato de datos de los fragmentos de WF2»; el alcance de la fase que implementa esa lógica, en «Fase F2b de WF2: lógica canónica aislada».
+
+### Contrato de datos de los fragmentos de WF2
+
+Esta subsección define las estructuras de datos que circulan entre los nodos de WF2 y la entrada y la salida de cada fragmento canónico («Arquitectura de WF2 en n8n»). Es el contrato objetivo de la lógica. Cómo n8n entrega y recoge estos datos no está comprobado: los aspectos que dependen de n8n están enumerados en «Verificación pendiente de WF2 en n8n» y ninguna frase de esta subsección sobre el comportamiento de n8n se da por un hecho.
+
+**Archivo canónico.** `automation/wf2/wf2-logic.js` contiene cuatro fragmentos, uno por nodo Code, llamados `referencia`, `validacion`, `calculo` y `clasificacion`. Cada fragmento va entre dos líneas de comentario, `// ==== FRAGMENTO <nombre> ====` y `// ==== FIN FRAGMENTO <nombre> ====`, y su texto es el comprendido entre ambas líneas, sin incluirlas. Un fragmento es autocontenido: declara todas las funciones que usa y no contiene `import`, `require` ni referencias a otro fragmento. Cada fragmento se evalúa por separado y en un contexto aislado; el archivo no está pensado para ejecutarse entero.
+
+**Adaptación a n8n.** Los fragmentos de la fase F2b («Fase F2b de WF2: lógica canónica aislada») contienen solo la lógica de esta subsección: funciones de entrada que reciben y devuelven datos JSON, sin ninguna API de n8n (`$input`, `$json`, `$()` ni un `return` de nivel superior). El código que lee la entrada de un nodo Code y devuelve ítems de n8n depende de comportamientos que no están comprobados y no forma parte de F2b. Se añade al fragmento canónico cuando se verifique en la versión de n8n que se fije, sin cambiar las funciones de entrada ni los contratos de esta subsección («Fuente canónica»). Mientras no se verifique, no se afirma que un fragmento se ejecute en n8n tal como está.
+
+**Convenciones de datos.**
+- Todo dato que circula entre fragmentos es JSON puro: objetos, listas, textos, números finitos, booleanos y `null`; nunca `BigInt`, `Date`, `undefined` ni `NaN`. Una función no modifica su entrada.
+- Un **instante** es un entero de microsegundos desde 1970-01-01T00:00:00Z y una **duración** es un entero de microsegundos. Ambos viajan como cadena decimal: dígitos ASCII, sin signo `+`, sin ceros a la izquierda (salvo el propio `"0"`) y con `-` solo si son negativos. El rango de «Gramática de fechas de WF2» incluye instantes anteriores a 1970, que son negativos, y superiores a 2^53 − 1, que no se representan sin pérdida como número de JavaScript.
+- Los nombres de las propiedades procedentes de la API se conservan en los datos tal como los devuelve FastAPI (`id`, `assigned_at`, `estimated_delivery` y `priority`). Para la actualización, el identificador del Shipment se utiliza en la ruta del `PATCH` y su body contiene únicamente `delay_risk_score`, conservando el nombre definido por el contrato de API. Los nombres propios de WF2 están en snake_case y sin acentos.
+- Cada estructura de esta subsección es el contenido `json` de un ítem de n8n o una parte de él. Cómo n8n la transporta (un ítem por Shipment, lectura de la salida de otro nodo) es uno de los aspectos no comprobados de «Verificación pendiente de WF2 en n8n».
+- Los campos `asignado_us` y `estimado_us` del Shipment válido terminan en `_us` porque contienen un instante ya interpretado y convertido a microsegundos, como cadena decimal con el formato de instante de esta lista: no contienen el texto de fecha que devolvió la API.
+
+**Correspondencia entre la API y el Shipment válido.** `validar` construye cada Shipment válido a partir del elemento de la lista que devolvió la API, con esta correspondencia, y no copia ninguna otra propiedad del elemento (`referencia_us` no procede de la API: se copia de la entrada de `validar`):
+
+| Propiedad de la API | Propiedad del Shipment válido | Transformación |
+|---|---|---|
+| `id` | `shipment_id` | Se conserva exactamente, con las mayúsculas y minúsculas recibidas |
+| `assigned_at` | `asignado_us` | El texto de fecha se interpreta según «Gramática de fechas de WF2» y se convierte a microsegundos: cadena decimal del instante |
+| `estimated_delivery` | `estimado_us` | Igual que `assigned_at` |
+| `priority` | `priority` | Se conserva exactamente (`normal`, `high` o `critical`) |
+
+**Llamada HTTP (`llamada`).** El resultado observado de un nodo HTTP Request tiene una de estas dos formas y no lleva cabeceras:
+- `{ "tipo": "respuesta", "codigo_http": <entero>, "cuerpo": <valor JSON o texto> }`: se recibió una respuesta con ese código, cualquiera que sea. `cuerpo` es el cuerpo interpretado como JSON si lo es y, si no lo es, el texto recibido.
+- `{ "tipo": "fallo", "fallo": "timeout" }` o `{ "tipo": "fallo", "fallo": "comunicacion" }`: no hubo respuesta.
+
+**Registro (`registro`).** Resultado individual de la consulta, de la validación de un Shipment o de la actualización de un Shipment («Registro y estado de la ejecución»). Es un objeto con estas propiedades y ninguna otra. Ningún registro contiene secretos ni cabeceras (una `llamada` no las lleva).
+
+| Propiedad | Tipo | Obligatoria | Valor |
+|---|---|---|---|
+| `etapa` | texto | sí | `consulta` (el resultado del `GET` y la validación de la lista), `validacion` (la omisión de un Shipment por sus datos) o `actualizacion` (el resultado de un `PATCH`) |
+| `shipment_id` | texto | no | El `id` del Shipment, solo cuando el registro se refiere a un Shipment con `id` válido; si no existe, la propiedad no está |
+| `categoria` | texto | sí | Exactamente uno de estos siete valores, que son los únicos admitidos: `riesgo_actualizado`, `omitido_por_datos`, `estado_cambiado`, `shipment_inexistente`, `error_de_contrato`, `resultado_incierto` y `resultado_inesperado`. `configuracion_o_autorizacion` es una categoría reservada y no es un valor admitido |
+| `codigo_http` | entero | no | El código de la respuesta, solo cuando se recibió una respuesta; en un timeout, un error de comunicación o una omisión por datos, la propiedad no está |
+| `motivo` | texto | sí | En una omisión por datos, exactamente uno de los cinco identificadores de «Datos válidos para el cálculo de WF2», párrafo «Orden de evaluación y condición registrada»; en los demás registros, un texto explicativo para el operador cuya redacción no es contrato |
+| `accion` | texto | sí | `continuar`, `omitir` o `detener` |
+
+**Resumen (`resumen`).** Resultado agregado de una pasada que terminó sin detenerse («Resumen de la pasada»). Es una estructura independiente del registro: no tiene `etapa`, `categoria`, `motivo` ni `accion`, no es un elemento de `registros` y no tiene que cumplir el esquema de un registro. Es un objeto con estas cuatro propiedades, todas obligatorias, y ninguna otra:
+
+| Propiedad | Tipo | Valor |
+|---|---|---|
+| `recibidos` | entero | no negativo |
+| `omitidos` | entero | no negativo |
+| `patch_intentados` | entero | no negativo |
+| `actualizados` | entero | no negativo |
+
+**Categorías y acciones.** La clasificación de la consulta y la del `PATCH` son independientes. En ambas, las filas de las tablas de «Errores de FastAPI en WF2» conservan su acción; las tablas siguientes solo les asignan una categoría y razonan por qué.
+
+*Consulta (`GET`).* F2a solo exige detenerse ante cualquier respuesta distinta de 200, sin distinguir códigos. Por eso la consulta tiene una clasificación propia y mínima, que no atribuye ningún diagnóstico que F2a no establezca:
+
+| Resultado de la consulta | `categoria` | `accion` | Fundamento |
+|---|---|---|---|
+| 200 cuyo cuerpo no es una lista JSON de objetos, o con un elemento sin `id` válido, con `id` duplicados o con una propiedad exigida ausente | `error_de_contrato` | `detener` | Son las filas de error de contrato de la consulta en F2a |
+| Cualquier respuesta con un código distinto de 200, incluidos 401, 403, 503 y 5xx | `resultado_inesperado` | `detener` | El contrato de la consulta solo prevé el 200 y F2a exige detenerse ante cualquier otro código sin definir un diagnóstico por código. No se atribuye a un 401, un 403 o un 503 un origen de configuración o de autorización, ni a un 5xx una incertidumbre: la consulta es una lectura y el código recibido queda en `codigo_http` |
+| Timeout o error de comunicación | `resultado_incierto` | `detener` | No se obtuvo ninguna respuesta, así que WF2 no puede afirmar nada sobre la consulta. Al ser una lectura no hay ningún efecto que reconciliar: la categoría solo significa que no hubo una respuesta utilizable |
+
+Un 200 con una lista válida no produce registro por sí mismo.
+
+*Actualización (`PATCH`).* Conserva la clasificación de F2a:
+
+| Resultado del `PATCH` | `categoria` | `accion` | Fundamento |
+|---|---|---|---|
+| 200 que cumple el «Contrato de la respuesta 200 del `PATCH`» | `riesgo_actualizado` | `continuar` | Éxito en F2a |
+| 200 que incumple ese contrato | `error_de_contrato` | `detener` | Error de contrato en F2a |
+| 400 | `estado_cambiado` | `continuar` | F2a: el Shipment ya no está `in_transit`; no es una anomalía de datos |
+| 404 | `shipment_inexistente` | `continuar` | F2a: Shipment inexistente |
+| 422 | `error_de_contrato` | `detener` | F2a: body inválido o `delay_risk_score` fuera de 0–1 |
+| Timeout, error de comunicación o 5xx distinto de 503 | `resultado_incierto` | `detener` | F2a: WF2 no asume que el score quedó persistido ni que no |
+| Cualquier otro código, incluidos 401, 403 y 503 | `resultado_inesperado` | `detener` | F2a: «cualquier otro código». F2a exige detenerse ante 401, 403 y 503 pero no les asigna categoría; este contrato no les atribuye un diagnóstico de configuración o de autorización que F2a no establece, y `codigo_http` conserva el código recibido |
+
+Un Shipment omitido por sus datos produce un registro con `categoria` igual a `omitido_por_datos` y `accion` igual a `omitir` («Datos válidos para el cálculo de WF2»). «Cualquier otro código» comprende los 1xx, los 2xx distintos de 200, los 3xx, los 4xx que la tabla correspondiente no trata y un código entero fuera de 100 a 599.
+
+**Categoría reservada.** `configuracion_o_autorizacion` («configuración o autorización» en «Registro y estado de la ejecución») es una categoría reservada: WF2 no la emite, ninguna fila de las tablas anteriores la asigna y por ahora no es un valor admitido de `registro.categoria`. Esto no cambia la clasificación de ningún código HTTP. Admitirla y asignarle algún resultado requiere una decisión documentada con fundamento y la actualización previa de este documento, incluida la enumeración de `categoria`.
+
+**Captura del reloj y lógica pura.** `referencia()` es la única función de WF2 que lee el reloj: captura el instante de referencia una vez por pasada («Datos válidos para el cálculo de WF2», párrafo «Reloj»). El resto de las funciones es lógica pura: recibe ese instante como dato de entrada (`referencia_us`), no lee el reloj y da el mismo resultado ante la misma entrada. `validar` lo recibe en su entrada y `calcular` en cada Shipment válido (inyección del reloj), de modo que ambas se prueban con un instante fijo.
+
+**Fragmentos: entrada y salida.** Las funciones de entrada son totales: ante cualquier valor JSON en las propiedades que proceden de FastAPI (un cuerpo que no es JSON, `null`, una lista, un texto, una propiedad con otro tipo) clasifican el resultado y no lanzan excepciones. `calcular` es la excepción: solo se llama con un Shipment válido y no repite la validación.
+
+*Fragmento `referencia`: `referencia()`.*
+- Entrada: ninguna (no usa el ítem del Schedule Trigger).
+- Salida: `{ "referencia_us": "<cadena decimal>" }`, donde la cadena es la representación decimal del entero `Date.now() * 1000` (microsegundos), calculado con `BigInt` para no depender de la precisión de coma flotante. Por ejemplo, con `Date.now()` igual a `1797638400123`, `referencia_us` es `"1797638400123000"`. Es la captura del reloj: el único fragmento que lo lee, y lo lee exactamente una vez por llamada.
+
+*Fragmento `validacion`: `validar(entrada)`.*
+- Entrada: `{ "referencia_us": <instante>, "consulta": <llamada del GET> }`.
+- Salida:
+
+```json
+{
+  "accion": "continuar | detener",
+  "recibidos": 0,
+  "omitidos": 0,
+  "para_calcular": [],
+  "registros": []
+}
+```
+
+- Con `accion` igual a `detener`, la consulta falló o la lista incumple el contrato: `para_calcular` es vacía, `omitidos` es 0, `registros` contiene un único registro (el de la condición de parada) y `recibidos` es la longitud de la lista si la consulta devolvió un 200 cuyo cuerpo es una lista JSON de objetos, y 0 en otro caso.
+- Con `accion` igual a `continuar`, `recibidos` es la longitud de la lista (la consulta devolvió un 200 cuyo cuerpo es una lista JSON de objetos); `para_calcular` contiene un Shipment válido (estructura siguiente) por cada elemento que cumple las cuatro condiciones de «Datos válidos para el cálculo de WF2», en el orden de la lista; `registros` contiene un registro de omisión por cada elemento que no las cumple, en el orden de la lista; y `recibidos` es igual a `omitidos` más la longitud de `para_calcular`.
+- **Orden de las comprobaciones de contrato.** Se comprueban en este orden y la validación termina en la primera que falla, con un único registro: (1) el resultado de la consulta, según la tabla de categorías; (2) el cuerpo es una lista; (3) cada elemento, en el orden de la lista, es un objeto JSON (ni lista ni `null`); (4) cada elemento, en el orden de la lista, tiene un `id` presente y válido («Errores de FastAPI en WF2»); (5) no hay `id` duplicados, y el registro lleva el `shipment_id` del primer elemento, en el orden de la lista, cuyo `id` repite el de uno anterior; (6) cada elemento, en el orden de la lista, tiene presentes las propiedades exigidas `assigned_at`, `estimated_delivery` y `priority`, comprobadas en ese orden. Las condiciones de los datos solo se evalúan si pasan las seis.
+
+Shipment válido (cada elemento de `para_calcular`):
+
+```json
+{
+  "shipment_id": "<id exactamente como lo devolvió la API>",
+  "asignado_us": "<instante de assigned_at>",
+  "estimado_us": "<instante de estimated_delivery>",
+  "priority": "normal | high | critical",
+  "referencia_us": "<instante de referencia recibido>"
+}
+```
+
+*Fragmento `calculo`: `calcular(entrada)`.*
+- Entrada: un Shipment válido.
+- Salida:
+
+```json
+{
+  "shipment_id": "<el mismo>",
+  "delay_risk_score": 0.7,
+  "delay_risk_score_texto": "0.700000000000000"
+}
+```
+
+`delay_risk_score` es el número JSON que se obtiene del decimal normalizado a partir de su texto («Cálculo exacto», sección 6) y es el único valor que se envía en el body del `PATCH`, `{ "delay_risk_score": <número> }` (sección 7). `delay_risk_score_texto` es ese decimal con su parte entera, un punto y quince decimales (`"1.000000000000000"` en el tope); sirve para registrar y comprobar el valor normalizado sin pasar por coma flotante.
+
+*Fragmento `clasificacion`: `clasificar(entrada)` y `resumir(entrada)`.*
+- `clasificar`, entrada: `{ "shipment_id": <texto>, "delay_risk_score_enviado": <número>, "llamada": <llamada del PATCH> }`, donde `shipment_id` es el de la ruta del `PATCH` y el número es el del body. Salida:
+
+```json
+{
+  "accion": "continuar | detener",
+  "actualizado": false,
+  "registro": {}
+}
+```
+
+`registro` es un registro con `etapa` igual a `actualizacion`. `actualizado` es `true` solo cuando la categoría es `riesgo_actualizado`.
+- `resumir`, función auxiliar del fragmento `clasificacion`. Entrada: `{ "recibidos": <entero>, "omitidos": <entero>, "resultados": [ <salida de clasificar>, ... ] }`, con `recibidos` y `omitidos` de la salida de `validar` y un elemento de `resultados` por cada invocación del nodo HTTP Request del `PATCH`, en orden. Solo se invoca con los resultados de una pasada que terminó sin detenerse: todos tienen `accion` igual a `continuar` (un 200 que cumple el contrato, un 400 o un 404). Su comportamiento ante un resultado con `accion` igual a `detener` queda fuera de este contrato, y ninguna prueba lo presenta como una pasada real. Salida: un `resumen` (estructura anterior) con los contadores de «Resumen de la pasada». Qué nodo ejecuta `resumir`, cuándo y con qué datos acumulados de Loop Over Items no está definido ni verificado: queda pendiente («Verificación pendiente de WF2 en n8n») y se documenta en este documento antes de construir el workflow definitivo. Esta subsección no afirma que el nodo «clasificación» pueda recibir los resultados acumulados del bucle.
 
 ### Gramática de fechas de WF2
 
@@ -841,6 +984,16 @@ WF2 solo calcula el riesgo de un Shipment cuando se cumplen todas estas condicio
 
 Ante un Shipment que incumple alguna condición, WF2 registra el resultado en su ejecución de n8n (el id del Shipment y la condición incumplida: registro operativo, no una notificación externa ni una auditoría persistente), no envía `PATCH /api/shipments/{id}/risk` para ese Shipment y continúa con los demás. No estima ni sustituye ninguna fecha ni prioridad, y no modifica el `delay_risk_score` que ese Shipment ya tenga almacenado.
 
+**Orden de evaluación y condición registrada.** Las condiciones se evalúan en el orden 1, 2, 3, 4, y cada una solo si se cumplieron las anteriores. Si un Shipment incumple varias, WF2 registra únicamente la primera incumplida según ese orden: las siguientes no se evalúan ni se registran, de modo que el resultado es determinista y cada Shipment omitido produce un solo registro. La condición 1 comprueba primero `assigned_at` y después `estimated_delivery`; si ninguna de las dos fechas es válida, se registra `assigned_at`. El `motivo` del registro es exactamente uno de estos identificadores (categoría `omitido_por_datos`, acción `omitir`; «Contrato de datos de los fragmentos de WF2»):
+
+| `motivo` | Condición incumplida |
+|---|---|
+| `assigned_at_no_interpretable` | 1: `assigned_at` es nulo o no cumple la gramática de fechas |
+| `estimated_delivery_no_interpretable` | 1: `assigned_at` es válido y `estimated_delivery` es nulo o no cumple la gramática de fechas |
+| `estimated_delivery_no_posterior` | 2 |
+| `assigned_at_posterior_a_la_referencia` | 3 |
+| `priority_invalida` | 4: `priority` es nula o no es exactamente `normal`, `high` o `critical` |
+
 **Reloj.** Al comienzo de cada ejecución, WF2 captura un único instante UTC (el instante de referencia) y lo usa en todos los cálculos de esa pasada: el tiempo transcurrido de la fórmula (sección 6) y la condición 3. La captura la hace un nodo Code al principio de la ejecución, antes de la consulta, con `Date.now()` y una sola vez; el valor en milisegundos se convierte a microsegundos (`milisegundos × 1000`) y se inyecta como parámetro en la lógica pura («Arquitectura de WF2 en n8n»). No vuelve a leer el reloj durante la pasada. Un `assigned_at` igual al instante de referencia es válido; uno posterior no lo es. En el MVP no se aplica ninguna tolerancia de reloj. Como la referencia se captura antes de la consulta, un Shipment asignado entre la captura y la respuesta de la consulta tiene un `assigned_at` posterior a la referencia: incumple la condición 3, se registra y se omite en esa pasada, y la siguiente ejecución lo procesa; no es una anomalía de datos.
 
 **Precisión.** WF2 conserva los microsegundos exactos de las fechas de entrada y de sus diferencias y no los trunca a milisegundos (a diferencia de la presentación de React, sección 6). Las comparaciones de las condiciones 2 y 3 y el cálculo de la fórmula se hacen en microsegundos enteros.
@@ -861,7 +1014,7 @@ WF2 registra cada resultado de esta subsección en su ejecución de n8n (registr
 | `assigned_at` o `estimated_delivery` presente pero nulo o inválido | Registra el Shipment y la condición incumplida, omite el Shipment y continúa («Datos válidos para el cálculo de WF2»). |
 | `priority` presente pero nula o inválida | Registra la anomalía, omite el Shipment y continúa. |
 
-**Lista vacía.** Un 200 con una lista vacía es válido: la ejecución termina correctamente, sin enviar ningún `PATCH`, y registra que se procesaron cero Shipments.
+**Lista vacía.** Un 200 con una lista vacía es válido: la ejecución termina correctamente, sin enviar ningún `PATCH`, y registra el resumen de la pasada con los cuatro contadores en cero («Registro y estado de la ejecución»).
 
 **Actualización individual (`PATCH /api/shipments/{id}/risk`).**
 
@@ -893,7 +1046,15 @@ WF2 registra cada resultado de esta subsección en su ejecución de n8n (registr
 
 **Timeout y límites de FastAPI y PostgreSQL.** Evidencia del backend: los límites de PostgreSQL de la sección 6 (`lock_timeout`, `statement_timeout` e `idle_in_transaction_session_timeout`) los elige el operador, no tienen valor por defecto y la aplicación los fija solo en la transacción de la asignación y de la creación de pedido. `PATCH /api/shipments/{id}/risk` bloquea la fila del Shipment (sección 6, «Orden de bloqueos») y el spec no le define un límite de espera propio. Consecuencias: (1) no hay incompatibilidad con este contrato, porque un timeout es un resultado incierto ya tratado en la tabla anterior (n8n detiene la pasada y FastAPI puede confirmar el score después, sección 6, «Límites de espera y de duración», viñeta «Alcance de la cota»); (2) ningún timeout de n8n garantiza una respuesta; (3) con contención sobre la fila de un Shipment, la espera podría superar los 30.000 ms. **Pendiente de decisión** (fuera de este contrato documental, requiere documentarlo antes en las secciones 6 y 7): fijar para `PATCH /api/shipments/{id}/risk` un límite de espera de bloqueo propio, menor que el timeout de n8n.
 
-**Registro y estado de la ejecución.** Cada resultado de WF2 produce un registro estructurado en los datos de la ejecución de n8n, con estos campos: etapa, `shipment_id` (cuando exista), categoría, código HTTP (cuando exista), motivo y acción adoptada (continuar, omitir o detener). Las categorías son las de las tablas de esta subsección (riesgo actualizado, Shipment omitido por datos, estado cambiado, Shipment inexistente, error de contrato, configuración o autorización, resultado incierto y resultado inesperado). No se registra ningún secreto ni cabecera sensible; en particular, nunca `X-N8N-API-Key`. Una pasada que termina sin detenerse es una ejecución correcta y registra un resumen con el número de Shipments recibidos y procesados. Una condición que obliga a detener la pasada produce una ejecución fallida en n8n (Stop And Error o un mecanismo equivalente), con el diagnóstico disponible en los datos de la ejecución. Las omisiones de Shipment («Datos válidos para el cálculo de WF2») y los resultados 400 y 404 del `PATCH`, que permiten continuar, no hacen fallar por sí solos la ejecución. La instancia conserva las ejecuciones correctas y las fallidas («Registro de ejecuciones de n8n y conservación»). Es un registro operativo, no una auditoría persistente.
+**Registro y estado de la ejecución.** Cada resultado de WF2 produce un registro estructurado en los datos de la ejecución de n8n, con estos campos: etapa, `shipment_id` (cuando exista), categoría, código HTTP (cuando exista), motivo y acción adoptada (continuar, omitir o detener). Los valores admitidos de `categoria` son siete: riesgo actualizado, Shipment omitido por datos, estado cambiado, Shipment inexistente, error de contrato, resultado incierto y resultado inesperado; sus identificadores y los de las demás propiedades del registro están en «Contrato de datos de los fragmentos de WF2». La categoría «configuración o autorización» (`configuracion_o_autorizacion`) está reservada: WF2 no la emite y no es un valor admitido de `categoria`. No se registra ningún secreto ni cabecera sensible; en particular, nunca `X-N8N-API-Key`. Una pasada que termina sin detenerse es una ejecución correcta y registra el resumen de la pasada («Resumen de la pasada», más abajo), una estructura independiente de los registros. Una condición que obliga a detener la pasada produce una ejecución fallida en n8n (Stop And Error o un mecanismo equivalente), con el diagnóstico disponible en los datos de la ejecución. Las omisiones de Shipment («Datos válidos para el cálculo de WF2») y los resultados 400 y 404 del `PATCH`, que permiten continuar, no hacen fallar por sí solos la ejecución. La instancia conserva las ejecuciones correctas y las fallidas («Registro de ejecuciones de n8n y conservación»). Es un registro operativo, no una auditoría persistente.
+
+**Resumen de la pasada.** Una pasada que termina sin detenerse produce un único `resumen`, una estructura independiente de los registros («Contrato de datos de los fragmentos de WF2»), con cuatro contadores, todos enteros no negativos:
+- `recibidos`: número de elementos de una respuesta 200 de la consulta cuyo cuerpo es una lista JSON de objetos (0 con una lista vacía). Si la consulta falla, responde con un código distinto de 200 o devuelve un cuerpo que no es una lista de objetos, es 0.
+- `omitidos`: número de esos elementos que incumplieron alguna condición de «Datos válidos para el cálculo de WF2» y por eso no recibieron ningún `PATCH`.
+- `patch_intentados`: número de veces que WF2 invoca el nodo HTTP Request del `PATCH /api/shipments/{id}/risk`, una por cada Shipment válido. Se cuenta desde la invocación del nodo, con independencia de su resultado. Contarlo no afirma que FastAPI recibiera la petición: ante un error de comunicación, WF2 no puede saberlo.
+- `actualizados`: número de `PATCH` intentados cuya respuesta fue un 200 que cumple el «Contrato de la respuesta 200 del `PATCH`». Es la única confirmación de actualización que WF2 cuenta; un 400 o un 404 no lo es.
+
+Un `PATCH` intentado no es, por tanto, una actualización confirmada: `patch_intentados` menos `actualizados` cuenta los intentos que no terminaron en esa confirmación. En una pasada que termina sin detenerse se cumplen siempre dos igualdades: `recibidos` es igual a `omitidos` más `patch_intentados` (cada elemento recibido se omite o recibe un `PATCH`), y `patch_intentados` menos `actualizados` es igual al número de resultados 400 y 404 registrados en la pasada (los únicos resultados de un `PATCH` que permiten continuar sin ser una actualización). Un resultado que detiene la pasada (un 200 que incumple el contrato, un timeout, un error de comunicación o cualquier otro de los que detienen) no produce `resumen`: una pasada detenida no tiene resumen y su diagnóstico es el registro de la condición de parada y los registros ya emitidos en la ejecución.
 
 **Alertas repetidas (comportamiento conocido del MVP).** Tras confirmar (commit) un `PATCH` con `delay_risk_score > 0.7`, FastAPI intenta publicar un evento `risk_alert` (sección 8); la publicación es best-effort, de modo que ese intento puede no llegar a publicar el evento. Cuando la publicación tiene éxito, ejecuciones sucesivas pueden repetir el `risk_alert` de un mismo Shipment, porque WF2 envía un `PATCH` por cada Shipment válido en cada pasada. Es un comportamiento conocido del MVP. La deduplicación no forma parte del MVP y queda como mejora posterior; este documento no define ninguna.
 
@@ -917,7 +1078,41 @@ Lo descrito para los nodos de WF2 es el contrato objetivo, no un hecho comprobad
 - la zona local efectiva del proceso Node.js de n8n con `GENERIC_TIMEZONE=America/New_York` y la zona del workflow (con `TZ=America/New_York` si hace falta);
 - `N8N_CONCURRENCY_PRODUCTION_LIMIT=1` serializa las ejecuciones programadas y no cubre las manuales;
 - los números `0` y `1` que serializa JavaScript sin parte decimal son aceptados por FastAPI como `float` en `delay_risk_score`;
+- la forma de los datos de «Contrato de datos de los fragmentos de WF2», que no se da por comprobada: cómo se obtiene la `llamada` de cada nodo HTTP Request (código y cuerpo con `Never Error`; salida de error para un timeout y un error de comunicación) y cómo se interpreta un cuerpo que no es JSON;
+- cómo un nodo Code recibe sus datos y devuelve los suyos: el modo de ejecución del nodo (una vez para todos los ítems o una vez por ítem), la lectura de la salida de un nodo anterior por su nombre y el emparejamiento de ítems dentro del bucle (el `shipment_id` y el `delay_risk_score` enviados deben llegar a «clasificación» junto con la respuesta del `PATCH`);
+- que los enteros en cadena de hasta 18 dígitos, incluidos los negativos, viajan entre nodos sin pérdida;
+- cómo la lista `para_calcular` se convierte en un ítem por Shipment para Loop Over Items y qué ocurre con cero ítems (lista vacía o todos omitidos): si los nodos posteriores se ejecutan y, por tanto, si el resumen de una pasada sin `PATCH` llega a registrarse;
+- cómo la acción `detener` conduce a Stop And Error y qué parte del registro queda en los datos de la ejecución fallida;
+- la ubicación y la ejecución efectiva de `resumir`, que no están definidas ni verificadas: qué nodo la ejecuta, cuándo y si puede recibir los resultados acumulados de Loop Over Items. La tabla de «Arquitectura de WF2 en n8n» no incluye un nodo posterior al bucle; esta integración queda pendiente y se documenta en este documento antes de construir el workflow definitivo;
+- el código de adaptación que lee la entrada de un nodo Code y devuelve ítems de n8n, que no forma parte de la fase F2b;
+- que la versión de Node.js que ejecuta los nodos Code de n8n admite lo que usan los fragmentos: la versión con la que se ejecutan las pruebas aisladas no es una prueba de ello;
 - la exportación no contiene el valor de ninguna credencial.
+
+### Fase F2b de WF2: lógica canónica aislada
+
+F2b implementa la lógica canónica de WF2 fuera de n8n. Sigue al cierre documental del contrato (F2a) y su alcance es exclusivamente este:
+
+1. `automation/wf2/wf2-logic.js`, con los cuatro fragmentos `referencia`, `validacion`, `calculo` y `clasificacion`, tal como los define «Contrato de datos de los fragmentos de WF2».
+2. Las pruebas de lógica aislada de la sección 14, ejecutadas fuera de n8n y de FastAPI y sobre el texto de los fragmentos extraído de `wf2-logic.js`, no sobre una copia.
+3. Un oráculo independiente de la lógica bajo prueba, un reloj fijo, la validación completa de la lista y de cada Shipment, la gramática de fechas, los microsegundos exactos, el cálculo entero con su redondeo y la clasificación de las respuestas del `GET` y del `PATCH`.
+4. La matriz de zonas horarias del proceso: `UTC`, `America/Bogota`, `America/New_York` y `Asia/Tokyo` (sección 14).
+5. El registro de los resultados reales de esas pruebas en el README de `automation/`, sin afirmar que la integración con n8n esté verificada.
+
+**Fuera de F2b.**
+- La exportación JSON final de WF2 y cualquier workflow, incluido uno ficticio o parcial presentado como WF2.
+- La importación o la activación del workflow en cualquier instancia de n8n.
+- Las pruebas de código real extraído de una exportación (sección 14, «Código real de los nodos»).
+- La integración con FastAPI y PostgreSQL (nivel de integración de la sección 14).
+- La verificación operativa en n8n de los nodos HTTP Request, Loop Over Items y Stop And Error y del resto de «Verificación pendiente de WF2 en n8n», incluido el código de adaptación a n8n.
+- La garantía de exclusión entre ejecuciones de WF2 («Concurrencia de ejecuciones de WF2»).
+
+Todo lo anterior sigue pendiente y es obligatorio para declarar WF2 completo: cerrar F2b no cumple por sí sola la Definition of Done de WF2.
+
+**Restricciones.** F2b no modifica FastAPI, PostgreSQL ni ningún contrato de API (secciones 6 y 7), no introduce escrituras a la base de datos desde n8n (sección 4) y no cambia otros apartados de este documento. No añade dependencias: las pruebas usan el ejecutor de pruebas integrado de Node.js, y una dependencia nueva se justifica antes de añadirla.
+
+**Registro de resultados.** Tras ejecutar las pruebas, el README de `automation/` registra el resultado real, no el esperado: la versión de Node.js, el comando, cada zona del proceso, el número de pruebas ejecutadas, superadas y falladas, y la fecha. Declara que son pruebas de lógica aislada que no se ejecutaron en n8n, que la versión de Node.js del entorno de pruebas no se da por equivalente a la de n8n y que el resto del alcance excluido sigue pendiente. No registra como cumplida ninguna prueba que no se haya ejecutado.
+
+**Criterio de cierre.** F2b se da por cerrada cuando existen los cuatro fragmentos, las pruebas de lógica aislada de la sección 14 (todas salvo «Código real de los nodos») se han ejecutado en las cuatro zonas y su resultado real está registrado en el README.
 
 ### Prototipo parcial de WF2
 
@@ -1210,11 +1405,15 @@ La duración de cada sprint depende de las horas por semana disponibles — no h
     - **Microsegundos exactos.** Las fechas con fracción de uno a seis dígitos conservan sus microsegundos (`.1` y `.100000` son el mismo instante); una diferencia de un microsegundo entre `assigned_at` y el instante de referencia decide la condición 3; ningún valor se trunca a milisegundos; el instante de referencia es `Date.now()` multiplicado por 1000 y se captura una sola vez.
     - **Normalización.** El score pasa por la aritmética entera y el redondeo half-up a 15 decimales de la sección 6. En el caso de frontera de 3.5 horas con `normal` (matemáticamente 0.7) el decimal normalizado es `0.700000000000000` (comparación del texto del decimal, no de coma flotante) y el número enviado no es mayor que 0.7 (`score > 0.7` es falso). Los scores se comparan con tolerancia absoluta de 1e-9, nunca con igualdad binaria exacta.
     - **Gramática de fechas** (sección 9). Se aceptan `2026-01-15T15:00:00Z`, `2026-01-15T15:00:00.1Z`, `2026-01-15T15:00:00.123456Z`, `2026-01-15T10:00:00-05:00`, `2026-01-15T20:30:00+05:30` y `2026-01-15T15:00:00` (sin designador, como UTC), y las tres últimas formas equivalentes dan el mismo instante que `2026-01-15T15:00:00Z`. Se rechazan una fecha sin hora, el separador de espacio, `t` o `z` en minúscula, una fracción de siete dígitos, un offset sin dos puntos (`+0530`) o fuera de rango (`+24:00`, `+05:60`), el 30 de febrero, el 29 de febrero de un año no bisiesto, el mes 13, la hora 24, el segundo 60, espacios al principio o al final, un texto vacío y un valor que no es un texto. En el rango del instante UTC se aceptan `0001-01-01T00:00:00Z`, `0001-01-01T01:00:00+01:00` (equivale a `0001-01-01T00:00:00Z`), `9999-12-31T23:59:59.999999Z` y `9999-12-31T22:59:59.999999-01:00` (equivale a `9999-12-31T23:59:59.999999Z`), y se rechazan `0001-01-01T00:00:00+01:00`, `9999-12-31T23:59:59-01:00`, `0000-01-01T00:00:00Z` y un año de cinco dígitos. La batería se repite con la zona del proceso en `UTC`, `America/Bogota`, `America/New_York` y `Asia/Tokyo` con el mismo resultado.
-    - **Lista y UUID.** Una lista vacía es una ejecución correcta, con cero `PATCH` y un registro de cero Shipments procesados. Dos elementos con el mismo `id`, también con distinta capitalización, son un error de contrato global y no se envía ningún `PATCH`.
+    - **Lista y UUID.** Una lista vacía es una ejecución correcta, con cero `PATCH` y un resumen con los cuatro contadores en cero. Dos elementos con el mismo `id`, también con distinta capitalización, son un error de contrato global y no se envía ningún `PATCH`.
     - **Registro y detención.** Cada registro contiene etapa, `shipment_id` cuando existe, categoría, código HTTP cuando existe, motivo y acción adoptada, y ninguno contiene secretos ni cabeceras. Una condición de detención produce una ejecución fallida; las omisiones y los resultados 400 y 404 del `PATCH` no la hacen fallar por sí solos. Los `PATCH` se envían de uno en uno.
+    - **Contrato de datos.** Cada función de entrada de «Contrato de datos de los fragmentos de WF2» (`referencia`, `validar`, `calcular`, `clasificar` y `resumir`) devuelve exactamente la estructura definida allí: las propiedades exactas, sin ninguna adicional y sin las que el contrato omite «cuando exista»; los tipos; los instantes y las duraciones como cadenas de enteros, incluidos un instante anterior a 1970 y uno mayor que 2^53 − 1; y los identificadores de etapa, categoría, acción y motivo. El `registro` y el `resumen` se prueban como estructuras independientes: un `resumen` no tiene las propiedades de un registro y no aparece en `registros`. Cada salida es JSON puro (`JSON.parse(JSON.stringify(salida))` es igual a la salida) y ninguna función modifica su entrada. Cada fila de las dos tablas de categorías se prueba con la categoría y la acción que le asigna ese contrato: en la consulta, el 200 con un error de contrato, un 401, un 403, un 503, otro 4xx, un 5xx, un 3xx, un timeout y un error de comunicación; en el `PATCH`, el 200 que cumple el contrato, el 200 que lo incumple, el 400, el 404, el 422, el 401, el 403, el 503, otro 4xx, un 5xx distinto de 503, un 3xx, un timeout y un error de comunicación. Las pruebas de `clasificar` cubren todos esos resultados del `PATCH`, también los que detienen la pasada. Ninguna función lanza una excepción ante una respuesta de forma inesperada (un cuerpo que no es JSON, `null`, una lista, un texto o una propiedad con otro tipo). Una lista con varios errores de contrato registra solo el primero según el orden de ese contrato, con una prueba por cada comprobación del orden que tenga además un error en una comprobación posterior.
+    - **Reloj controlado.** La prueba de `referencia()` sustituye `Date.now` por un valor controlado, comprueba la cadena decimal esperada (con `Date.now()` igual a `1797638400123`, `"1797638400123000"`) y que `Date.now` se invoca exactamente una vez. `validar` y `calcular` se prueban con un `referencia_us` fijo en su entrada, sin sustituir ni leer el reloj.
+    - **Primera condición incumplida.** Un Shipment que incumple varias condiciones de «Datos válidos para el cálculo de WF2» produce un único registro de omisión con el `motivo` de la primera según el orden 1–4, y la condición 1 comprueba `assigned_at` antes que `estimated_delivery`. Se prueba un Shipment que las incumple todas y uno por cada posición de la primera condición incumplida (la 1 con cada una de las dos fechas, la 2, la 3 y la 4), con todas las posteriores que puedan incumplirse también incumplidas, y que en cada caso el `motivo` es el identificador que le corresponde en la tabla de esa subsección.
+    - **Contadores del resumen.** `resumir` se prueba únicamente con los resultados de pasadas que terminan sin detenerse: un 200 que cumple el contrato, un 400 y un 404. Se prueba una pasada de valores distintos entre sí (por ejemplo, 7 recibidos, 2 omitidos, 5 intentados y 3 actualizados, con un 400 y un 404 entre los intentados), comprobando los cuatro valores y las dos igualdades de «Resumen de la pasada»; una lista vacía y una lista cuyos Shipments se omiten todos (`patch_intentados` y `actualizados` en cero y `recibidos` igual a `omitidos`); y que un 400 y un 404 cuentan como intentados y nunca como actualizados. `recibidos` se prueba con `validar`: es el número de elementos de un 200 con una lista de objetos y es 0 con un timeout, un error de comunicación, un código distinto de 200 y un 200 cuyo cuerpo no es una lista de objetos. Un resultado que detiene la pasada (un 200 que incumple el contrato, un timeout, un error de comunicación y los demás) se prueba con `clasificar`, no con `resumir`, y ninguna prueba lo presenta como una pasada real que produce resumen.
     - **Prioridad.** Solo se admiten los valores exactos `normal`, `high` y `critical`. Se rechazan, con la omisión y el registro de «Datos válidos para el cálculo de WF2», `Critical`, `CRITICAL`, `High`, ` high` y `normal ` (con espacios), `urgent`, un texto vacío, `null`, un número, un booleano, un objeto y una lista. Un valor como `critical ` no se normaliza: se omite, no suma 0.2.
     - **Reloj inyectado y oráculo independiente.** Las pruebas de la lógica aislada inyectan un instante de referencia fijo (un reloj fijo): ninguna depende del reloj real. Calculan los valores esperados con un oráculo independiente del código bajo prueba, que no importa ni ejecuta ninguna función de `automation/wf2/wf2-logic.js` ni del código de los nodos, se escribe aparte con su propio método (por ejemplo, fracciones exactas con enteros) a partir de las fechas de entrada y del reloj fijo, y cuyo resultado se contrasta además con los valores literales de la tabla anterior. Una prueba sustituye `Date.now` por un espía y comprueba que la lógica pura no lo llama, y que `Date.now()` solo aparece en el fragmento del nodo «referencia», una vez por ejecución.
-    - **Código real de los nodos.** Las pruebas extraen el código de los nodos Code de la exportación JSON, comprueban que coincide exactamente con los fragmentos canónicos de `automation/wf2/wf2-logic.js` y ejecutan el código extraído.
+    - **Código real de los nodos.** Las pruebas extraen el código de los nodos Code de la exportación JSON, comprueban que coincide exactamente con los fragmentos canónicos de `automation/wf2/wf2-logic.js` y ejecutan el código extraído. Esta prueba necesita la exportación y queda fuera de la fase F2b («Fase F2b de WF2: lógica canónica aislada»): mientras la exportación no exista, las pruebas de lógica aislada ejecutan el texto de cada fragmento extraído de `wf2-logic.js` entre sus marcas y esta comprobación no se da por cumplida.
   - **Integración** (el workflow WF2 importado en un n8n real, con FastAPI real y un PostgreSQL desechable, con Shipments `in_transit` sembrados): cada Shipment válido recibe un `PATCH /api/shipments/{id}/risk` con el score esperado y su respuesta 200 devuelve el mismo `id` y ese score; cada Shipment que incumple una condición que la base de datos y FastAPI permitan sembrar no recibe ningún PATCH, queda registrado en la ejecución de n8n con su id y la condición incumplida y conserva su `delay_risk_score`; y los demás Shipments de la misma pasada sí se procesan. Además se prueban, de las filas de «Errores de FastAPI en WF2», las que FastAPI real permita provocar; las que no reproduce de forma determinista (por ejemplo 400, 404, 422, 5xx, códigos inesperados, timeout y errores de comunicación) se provocan con el proxy de inyección de fallos de la sección 9, solo en la instancia desechable. La integración comprueba además: que una condición de detención deja la ejecución en estado fallido en n8n, con el diagnóstico en los datos de la ejecución y sin más `PATCH`; que se conservan las ejecuciones correctas y las fallidas; que los `PATCH` son secuenciales; que la configuración de los nodos HTTP Request (timeout de 30.000 ms, sin reintentos, `Never Error` y salida de error) es la de la sección 9; que la imagen de n8n tiene la versión exacta fijada y que su versión real se comprobó; y que el resultado es el mismo con la zona de la instancia y la del workflow en `America/New_York`. Con `N8N_CONCURRENCY_PRODUCTION_LIMIT=1`, dos ejecuciones solapadas de WF2 no se ejecutan a la vez (mecanismo de integración). WF2 no se da por listo para producción ni para una instancia compartida mientras la exclusión entre ejecuciones («Concurrencia de ejecuciones de WF2») no esté decidida, implementada y probada con dos ejecuciones solapadas, programadas y manuales.
 - La migración que establece `orders.created_at` como NOT NULL sigue el procedimiento de migraciones SQL manuales que ya existe en el proyecto: un archivo numerado en `backend/migrations/`, con la guarda que aborta la transacción sin modificar datos, aplicado a mano con `psql -v ON_ERROR_STOP=1`. No se introduce Alembic ni otro framework de migraciones. Esa migración real se prueba contra un PostgreSQL desechable (por ejemplo, reutilizando el aislamiento del harness PostgreSQL que ya existe en `backend/tests/pg_concurrency/`), con el archivo SQL aplicado tal cual, y las pruebas verifican: (1) con una tabla `orders` sin filas con `created_at` nulo, la migración se completa, los datos no cambian y la columna queda NOT NULL; (2) con al menos una fila con `created_at` nulo, la migración se detiene con error sin modificar ningún dato: todas las filas, incluidas las nulas, quedan idénticas y la columna sigue admitiendo NULL; (3) una vez aplicada la restricción, un INSERT y un UPDATE con SQL directo que ponen `created_at` en NULL son rechazados por la base de datos con un error de integridad (violación de NOT NULL), sin depender de que el cliente o el ORM proporcione `created_at`. Las pruebas en SQLite pueden usarse como complemento, pero no sustituyen la validación en PostgreSQL.
 - La garantía FIFO de extremo a extremo (sección 6) se demuestra contra un PostgreSQL desechable, bajo READ COMMITTED (la prueba comprueba `SHOW transaction_isolation` en la conexión usada), con las pruebas siguientes. Ninguna impone un resultado HTTP que la garantía no exige:
