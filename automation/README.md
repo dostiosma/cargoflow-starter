@@ -42,3 +42,57 @@ Auditoría del prototipo encontrado en la instancia de n8n contra los criterios 
 | Credenciales en el sistema de credenciales de n8n | Cumple en parte | Usa una credencial de tipo Header Auth; sin exportación no se ha verificado que ningún nodo o parámetro contenga el valor. |
 
 **Faltan para el contrato completo.** Consulta de la lista y validación completa antes del primer `PATCH`; cálculo con la fórmula; instante de referencia único por pasada; «Datos válidos para el cálculo de WF2»; política de «Errores de FastAPI en WF2»; validación de la respuesta del `PATCH` (mismo `id`, score igual al enviado con tolerancia de 1e-9). **Pendientes de ejecutar y registrar:** pruebas de lógica aislada y de integración completa de WF2 (spec, sección 14). La decisión de completar o reemplazar el prototipo está pendiente.
+
+---
+
+## F2b de WF2: lógica canónica aislada
+
+**Estado.** La lógica de WF2 existe ahora como código versionado (`automation/wf2/wf2-logic.js`) y sus pruebas de lógica aislada se han ejecutado y su resultado real está registrado más abajo. Esta sección actualiza, solo para la lógica aislada, lo que dice «Implementación, configuración y pruebas» más arriba; no sustituye lo anterior. **No hay ninguna exportación de workflow ni ninguna verificación en n8n**, y WF2 sigue sin estar completo (ver «Qué sigue pendiente»).
+
+**Archivos creados** (todos bajo `automation/wf2/`; este README es el único archivo existente que se modifica, y solo con esta sección):
+
+| Archivo | Contenido |
+|---|---|
+| `wf2-logic.js` | Archivo canónico con cuatro fragmentos entre las marcas `// ==== FRAGMENTO <nombre> ====` y `// ==== FIN FRAGMENTO <nombre> ====`: `referencia`, `validacion`, `calculo` y `clasificacion`. No es un programa: cada fragmento es autocontenido y se evalúa por separado |
+| `tests/harness.js` | Extrae cada fragmento del archivo canónico por sus marcas y lo evalúa con `node:vm` en un contexto aislado propio; `Date` está prohibido y vigilado en los fragmentos puros y es un espía de `Date.now` en `referencia`; comprobaciones de JSON puro e inmutabilidad de la entrada |
+| `tests/oraculo.js` | Oráculo independiente: no importa ni ejecuta `wf2-logic.js`; fechas por lectura carácter a caracter y días sumando año por año; score por fracción exacta en `BigInt` y división larga (el redondeo half-up se decide con el dígito 16); clasificación por las tablas del spec |
+| `tests/casos-fechas.js`, `tests/contratos.js`, `tests/pasada.js` | Datos de fechas con instantes calculados con Python `datetime`; comprobaciones de las estructuras del contrato; harness de pasada que emula el cableado secuencial (no es n8n) |
+| `tests/*.test.js` | `estructura` (29 pruebas), `referencia` (7), `calculo` (31), `fechas` (447), `validacion-contrato` (117), `validacion-datos` (47), `clasificacion` (63), `pasada` (59), `oraculo` (8) y `zona` (3): 811 en total |
+| `tests/huella.js`, `tests/matriz-zonas.js` | Huella SHA-256 de los resultados y ejecutor de la matriz de cuatro zonas |
+
+**Funciones implementadas.** `referencia()` (la única que llama a `Date.now()`, una vez, como `BigInt(Date.now()) * 1000n`); `validar(entrada)` (comprobaciones de contrato en el orden del spec, gramática de fechas con aritmética entera y `BigInt`, condiciones de datos 1 a 4); `calcular(entrada)` (fórmula de la sección 6 en `BigInt`, redondeo half-up a 15 decimales, sin división de coma flotante); `clasificar(entrada)` (siete categorías; `configuracion_o_autorizacion` no se emite nunca) y `resumir(entrada)` (`recibidos`, `omitidos`, `patch_intentados` y `actualizados`).
+
+**Comandos.** Desde la raíz del repositorio, con las herramientas integradas de Node.js (sin dependencias):
+
+```
+node --test automation/wf2/tests/*.test.js
+TZ=America/Bogota node --test --test-reporter=tap automation/wf2/tests/*.test.js
+node automation/wf2/tests/matriz-zonas.js
+```
+
+El último ejecuta la batería completa y de forma independiente con `TZ=UTC`, `TZ=America/Bogota`, `TZ=America/New_York` y `TZ=Asia/Tokyo`, y falla si hay pruebas fallidas, canceladas u omitidas, si el número de pruebas difiere entre zonas o si la huella de los resultados (`tests/huella.js`, SHA-256 de 3510 salidas) no es idéntica. Sin `TZ`, las 2 pruebas de `zona.test.js` que comprueban la zona pedida se omiten y se informan como omitidas.
+
+**Ejecución registrada.** Fecha: 2026-12-20T21:40:07Z. Entorno: Linux x64, entorno de trabajo de Claude; **no** es la máquina local del autor del repositorio. Node.js v24.19.0 (la versión indicada para el entorno local) con `node automation/wf2/tests/matriz-zonas.js`:
+
+| Zona | Pruebas ejecutadas | Superadas | Fallidas | Canceladas | Omitidas |
+|---|---:|---:|---:|---:|---:|
+| `UTC` | 811 | 811 | 0 | 0 | 0 |
+| `America/Bogota` | 811 | 811 | 0 | 0 | 0 |
+| `America/New_York` | 811 | 811 | 0 | 0 | 0 |
+| `Asia/Tokyo` | 811 | 811 | 0 | 0 | 0 |
+
+La huella de los resultados es idéntica en las cuatro zonas: `616e9e4807eb55857521ee2caac9935726fd6fae0d2ae697e718b60d9f3d83c2`. La misma matriz se ejecutó también con Node.js v22.24.0 en el mismo entorno, con el mismo resultado (811 pruebas superadas por zona, 0 fallidas y la misma huella). Esta ejecución no registra ninguna prueba en la máquina local: para registrarla, repetir `node automation/wf2/tests/matriz-zonas.js` allí y comparar la huella.
+
+**Cobertura.** La batería cubre la sección 14 («Lógica aislada») salvo «Código real de los nodos», que necesita la exportación y queda fuera de F2b: la tabla de scores con tolerancia de 1e-9, el tiempo estimado derivado (2 y 8 horas), los microsegundos exactos, el caso frontera de 3.5 horas (`0.700000000000000`, no mayor que 0.7) y el redondeo half-up, la gramática de fechas completa con los límites 0001 y 9999 y el rango del instante UTC tras aplicar el offset, la lista y el UUID con duplicados sin distinguir mayúsculas, el orden de las comprobaciones de contrato, la primera condición incumplida, la prioridad exacta, todas las filas de las tablas de categorías y acciones del `GET` y del `PATCH`, las respuestas 200 inválidas, las estructuras exactas de `registro` y `resumen`, JSON puro, inmutabilidad de la entrada, lista vacía, todos omitidos, contadores e invariantes del resumen, reloj controlado y que `Date.now()` solo aparece en `referencia`, y que tras una acción de detención el harness de pasada no envía ningún `PATCH` más.
+
+**Comportamientos que el contrato no define.** Las funciones de entrada no lanzan ante datos de FastAPI de cualquier forma. Para entradas fuera del contrato se eligió, sin cambiar el spec, la salida conservadora: una `llamada` con una forma que el contrato no define (código no entero, tipo de fallo desconocido, etc.) o una `referencia_us` que no es un instante válido se detienen como `resultado_inesperado`; `recibidos` conserva la longitud de la lista en los errores de contrato de las comprobaciones 4 a 6 (lectura literal de «lista JSON de objetos»); `resumir` lanza un error si recibe un resultado con acción distinta de `continuar`, para no presentar una pasada detenida como una pasada con resumen; y `-00:00` se acepta como offset porque la gramática del spec lo admite.
+
+**Qué sigue pendiente.**
+- Son pruebas de lógica aislada: **no se ejecutaron en n8n**, y los fragmentos no contienen adaptación a n8n.
+- La versión de Node.js del entorno de pruebas **no se considera equivalente** a la de n8n.
+- La integración con FastAPI y PostgreSQL sigue pendiente.
+- La exportación JSON final de WF2 sigue pendiente, y con ella la prueba «Código real de los nodos» (que el texto de cada nodo coincida con su fragmento).
+- La verificación de los nodos de n8n sigue pendiente.
+- La exclusión entre ejecuciones concurrentes sigue pendiente.
+
+**Criterio de cierre.** El spec da F2b por cerrada cuando existen los cuatro fragmentos, las pruebas de lógica aislada de la sección 14 (todas salvo «Código real de los nodos») se han ejecutado en las cuatro zonas y el resultado real está registrado en este README. La evidencia de esta sección corresponde a ese criterio; el cierre formal de F2b queda sujeto a la revisión de este bloque. Cerrar F2b no cumple por sí sola la Definition of Done de WF2.
