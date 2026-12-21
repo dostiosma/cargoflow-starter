@@ -96,3 +96,24 @@ La huella de los resultados es idéntica en las cuatro zonas: `616e9e4807eb55857
 - La exclusión entre ejecuciones concurrentes sigue pendiente.
 
 **Criterio de cierre.** El spec da F2b por cerrada cuando existen los cuatro fragmentos, las pruebas de lógica aislada de la sección 14 (todas salvo «Código real de los nodos») se han ejecutado en las cuatro zonas y el resultado real está registrado en este README. La evidencia de esta sección corresponde a ese criterio; el cierre formal de F2b queda sujeto a la revisión de este bloque. Cerrar F2b no cumple por sí sola la Definition of Done de WF2.
+
+### Reproducción local independiente
+
+**Ejecución local del autor.** Fecha: 2026-12-21. Entorno: WSL Linux x64. Node.js v24.19.0. Rama de implementación: `feature/wf2-f2b-logic`, commit `1975e59`, posteriormente integrado en `main` mediante el PR #4.
+
+Comando ejecutado desde la raíz del repositorio:
+
+`node automation/wf2/tests/matriz-zonas.js`
+
+| Zona | Pruebas ejecutadas | Superadas | Fallidas | Canceladas | Omitidas |
+|---|---:|---:|---:|---:|---:|
+| `UTC` | 811 | 811 | 0 | 0 | 0 |
+| `America/Bogota` | 811 | 811 | 0 | 0 | 0 |
+| `America/New_York` | 811 | 811 | 0 | 0 | 0 |
+| `Asia/Tokyo` | 811 | 811 | 0 | 0 | 0 |
+
+Huella SHA-256 de las 3510 salidas:
+
+`616e9e4807eb55857521ee2caac9935726fd6fae0d2ae697e718b60d9f3d83c2`
+
+La huella coincide con la ejecución comunicada por el entorno de Claude. Esta reproducción confirma el resultado en el entorno local del autor con Node.js v24.19.0. No demuestra compatibilidad con la versión de Node.js utilizada por n8n ni sustituye las pruebas de integración pendientes.
