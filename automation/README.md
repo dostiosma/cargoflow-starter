@@ -117,3 +117,54 @@ Huella SHA-256 de las 3510 salidas:
 `616e9e4807eb55857521ee2caac9935726fd6fae0d2ae697e718b60d9f3d83c2`
 
 La huella coincide con la ejecución comunicada por el entorno de Claude. Esta reproducción confirma el resultado en el entorno local del autor con Node.js v24.19.0. No demuestra compatibilidad con la versión de Node.js utilizada por n8n ni sustituye las pruebas de integración pendientes.
+
+---
+
+## F3a de WF2: contrato de integración con n8n
+
+**Estado.** F3a es documental: define en `CARGOFLOW_MASTER_SPEC.md` el contrato de integración de los fragmentos canónicos de F2b con n8n («Fase F3a de WF2: contrato de integración con n8n», sección 9, y «Integración con n8n (fase F3b)», sección 14) y deja definida F3b, la fase posterior que implementa el workflow y lo valida en n8n. **No existe ningún workflow de WF2 ni exportación, no se creó ningún adaptador y no se ejecutó ninguna prueba de F3b.** Esta sección no sustituye lo anterior: la lógica canónica de F2b y su evidencia (sección «F2b de WF2: lógica canónica aislada») no cambian, y todo lo que se afirma aquí del comportamiento de n8n es evidencia informada o documentación consultada, no una verificación.
+
+**Archivos del cambio de F3a.** Solo `CARGOFLOW_MASTER_SPEC.md` y este README. `automation/wf2/` (código y pruebas de F2b) permanece idéntico.
+
+**Evidencia informada de la instancia aislada.** El autor informó las siguientes pruebas en una instancia aislada de n8n 2.34.4, con el nodo HTTP Request en su versión 4.5. No están versionadas en el repositorio: no hay exportaciones, datos de ejecución ni capturas, la fecha de cada prueba no está registrada y no se generaliza a otras versiones ni configuraciones.
+1. `GET` real de FastAPI con `X-N8N-API-Key`.
+2. Recepción de un Shipment real.
+3. Validación con el fragmento canónico `validar()`.
+4. Cálculo real con `calcular()`, con `BigInt`.
+5. `PATCH` real, con la persistencia confirmada por un `GET` posterior.
+6. Clasificación de respuestas reales 200, 400, 401, 403, 404 y 422.
+7. Clasificación de respuestas 500 y 503 **simuladas** con servidores auxiliares: no las generó el `PATCH` real de FastAPI.
+8. Captura de `ECONNREFUSED` con un servidor auxiliar.
+9. Captura de `ECONNABORTED` con mensaje de timeout, por un timeout real de 1.000 ms con otro servidor auxiliar.
+10. Una adaptación experimental de los errores de n8n a las entradas de `clasificar()`.
+
+Con `On Error: Continue (using error output)`, los objetos de error pudieron consumirse conectando el Code a la salida principal (`Success`), mientras que la salida de error no entregó los datos esperados. Esa observación es de esa versión y esa configuración; F3a no la generaliza: el contrato exige conectar todas las salidas activas y reconocer los ítems por su estructura.
+
+**Lo que esa evidencia no demuestra.** No cubre la captura del reloj con `Date.now()` en un nodo Code, Loop Over Items (salida `done`, cero ítems, correlación de ítems), Stop And Error, el resumen, la lista vacía ni todos los Shipments omitidos, el Schedule Trigger, la conservación de ejecuciones ni la concurrencia. Tampoco hay una prueba con un 503 real de FastAPI ni con 5xx reales.
+
+**Documentación de n8n consultada.** Se consultó la documentación pública de n8n (docs.n8n.io) para fundamentar el diseño. Describe versiones actuales, no sustituye la verificación en la versión fijada y no se tomó como evidencia de la instancia:
+- HTTP Request, historial de versiones: el nodo 4.5 está disponible desde n8n 2.33.0; con `On Error` en `Continue` o en `Continue (using error output)`, cada ítem de error trae `details` junto a `error` (mensaje, código HTTP y cuerpo); con `Response Format: Text` el cuerpo se mantiene como texto, y con JSON o Autodetect un cuerpo que es una lista JSON se divide en un ítem por elemento.
+- Ajustes del nodo: `Always Output Data` devuelve un ítem vacío cuando el nodo no devuelve datos; `Execute Once` procesa solo el primer ítem.
+- Loop Over Items: la documentación dice que la salida `done` combina todos los datos, sin precisar cuáles; por eso F3a no supone su contenido.
+- Referencia a otros nodos: `first()`, `last()` y `all()` toman por defecto la primera ejecución del nodo; en un nodo Code, `itemMatching` recupera el ítem vinculado al de entrada; n8n vincula automáticamente los ítems cuando hay uno solo.
+
+**Identidad del entorno (pendiente de captura).** El spec exige registrar aquí la identidad de la instancia antes de dar por válido un resultado de integración («Identidad del entorno de n8n»). Hoy no hay ningún dato capturado:
+
+| Identidad | Valor registrado |
+|---|---|
+| Versión de n8n de la instancia aislada | Pendiente de captura (informada: 2.34.4) |
+| Referencia de imagen declarada, con su digest si lo declara | Pendiente de captura |
+| Digest de repositorio (`RepoDigests`) de la imagen en ejecución | Pendiente de captura |
+| Identificador local (`Id`) de la imagen en ejecución | Pendiente de captura |
+| `typeVersion` del nodo HTTP Request y de los demás nodos | Pendiente de captura (informado: 4.5 para HTTP Request) |
+| Versión de Node.js de n8n | Pendiente de captura |
+
+**Decisiones de F3a.** El detalle y el efecto de cada una están en «Estado de las decisiones de F3a» del spec. Cerradas en F3a, es decir, definidas como contrato y sin verificar todavía: el reconocimiento estructural de lo que entrega un nodo HTTP Request, el valor `no_reconocido` (compatible con F2b sin cambiar `wf2-logic.js`), `ECONNREFUSED` como `comunicacion`, `Response Format: Text` con respuesta completa, los nodos Code en el modo «una vez para todos los ítems», la correlación por vinculación de ítems, el nodo «resumen» con su rama sin bucle, la garantía mínima y R-END, la prueba de un 503 real, la identidad del entorno y los tres criterios de cierre. Pendientes y sin resolver por suposición: la ubicación del código de adaptación (A o B), `On Error: Continue` con una única salida, `Always Output Data`, el fallo `no_reconocido` del `PATCH` como incierto (exigiría cambiar F2b), la ubicación de las pruebas nuevas de `no_reconocido`, las propiedades de la exportación que se verifican, la vigilancia de R-END, la exclusión entre ejecuciones y el límite de espera de bloqueo del `PATCH` de riesgo.
+
+**Qué sigue pendiente.**
+- F3b: el workflow, su exportación, los adaptadores, su composición con los fragmentos y las pruebas `M-01` a `M-24`.
+- Las pruebas previas a la producción `P-01` a `P-04`.
+- La captura de la identidad del entorno y de las estructuras que entrega n8n 2.34.4.
+- La integración con FastAPI y PostgreSQL, y la verificación de los nodos de n8n, siguen pendientes.
+- La exclusión entre ejecuciones sigue pendiente y es bloqueante para producción.
+- La versión de Node.js del entorno de las pruebas de F2b no se considera equivalente a la de n8n.
