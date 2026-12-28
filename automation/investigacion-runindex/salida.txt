@@ -1,0 +1,29 @@
+node v22.24.0 | n8n-core 2.34.2 | n8n-workflow 2.34.2 | @n8n/expression-runtime 0.25.0 | isolated-vm 6.2.0
+=== motor legacy ===
+A | sin datos de ejecución                           | reg 0 / 0 | isExec false | runIndex -1 | all ERR: Node 'resumen' hasn't been executed | actual false | alt false | estado success
+B | una ejecución, cero ítems                        | reg 1 / 1 | isExec true | runIndex 0 | all 0 | actual false | alt false | estado success
+C | una ejecución, un ítem válido                    | reg 1 / 1 | isExec true | runIndex 0 | all 1 | actual true | alt true | estado success
+D | una ejecución, un ítem inválido                  | reg 1 / 1 | isExec true | runIndex 0 | all 1 | actual true | alt true | estado success
+E | una ejecución, dos ítems                         | reg 1 / 1 | isExec true | runIndex 0 | all 2 | actual false | alt false | estado success
+F | dos ejecuciones de un ítem                       | reg 2 / 2 | isExec true | runIndex 1 | all 1 | actual true | alt false | estado success
+G | tres ejecuciones de un ítem                      | reg 3 / 3 | isExec true | runIndex 2 | all 1 | actual true | alt false | estado success
+H | primera vacía, segunda con un ítem               | reg 2 / 2 | isExec true | runIndex 1 | all 1 | actual true | alt false | estado success
+I | primera con un ítem, segunda vacía               | reg 2 / 2 | isExec true | runIndex 1 | all 0 | actual false | alt false | estado success
+J | dos ejecuciones, la última con dos ítems         | reg 2 / 2 | isExec true | runIndex 1 | all 2 | actual false | alt false | estado success
+K | EXTRA: dos invocaciones, la segunda devuelve null | reg 1 / 2 | isExec true | runIndex 0 | all 1 | actual true | alt true | estado success
+L | EXTRA: reintento del nodo (retryOnFail)          | reg 1 / 2 | isExec true | runIndex 0 | all 1 | actual true | alt true | estado success
+=== motor vm ===
+A | sin datos de ejecución                           | reg 0 / 0 | isExec false | runIndex -1 | all ERR: Node 'resumen' hasn't been executed | actual false | alt false | estado success
+B | una ejecución, cero ítems                        | reg 1 / 1 | isExec true | runIndex 0 | all 0 | actual false | alt false | estado success
+C | una ejecución, un ítem válido                    | reg 1 / 1 | isExec true | runIndex 0 | all 1 | actual true | alt true | estado success
+D | una ejecución, un ítem inválido                  | reg 1 / 1 | isExec true | runIndex 0 | all 1 | actual true | alt true | estado success
+E | una ejecución, dos ítems                         | reg 1 / 1 | isExec true | runIndex 0 | all 2 | actual false | alt false | estado success
+F | dos ejecuciones de un ítem                       | reg 2 / 2 | isExec true | runIndex 1 | all 1 | actual true | alt false | estado success
+G | tres ejecuciones de un ítem                      | reg 3 / 3 | isExec true | runIndex 2 | all 1 | actual true | alt false | estado success
+H | primera vacía, segunda con un ítem               | reg 2 / 2 | isExec true | runIndex 1 | all 1 | actual true | alt false | estado success
+I | primera con un ítem, segunda vacía               | reg 2 / 2 | isExec true | runIndex 1 | all 0 | actual false | alt false | estado success
+J | dos ejecuciones, la última con dos ítems         | reg 2 / 2 | isExec true | runIndex 1 | all 2 | actual false | alt false | estado success
+K | EXTRA: dos invocaciones, la segunda devuelve null | reg 1 / 2 | isExec true | runIndex 0 | all 1 | actual true | alt true | estado success
+L | EXTRA: reintento del nodo (retryOnFail)          | reg 1 / 2 | isExec true | runIndex 0 | all 1 | actual true | alt true | estado success
+modern $(resumen).runIndex: undefined | $runIndex del evaluador: 0 | guardia tras resumen: true | sin conexion: true
+legacy == vm: true

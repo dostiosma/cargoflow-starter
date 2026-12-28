@@ -1,0 +1,13 @@
+{
+  "name": "arnes-runindex",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Dependencias fijadas del arnés sintético de $node[\"resumen\"].runIndex (n8n@2.34.4).",
+  "dependencies": {
+    "@n8n/expression-runtime": "0.25.0",
+    "esbuild": "0.28.2",
+    "lodash": "4.18.1",
+    "n8n-core": "2.34.2",
+    "n8n-workflow": "2.34.2"
+  }
+}
