@@ -13,10 +13,10 @@
   - **Backend (FastAPI).** Serializa las fechas no nulas como instantes UTC con sufijo `Z` (spec, sección 6, «Serialización de las respuestas HTTP»; commit `98d790d`). Comprobación manual: el backend Docker se reconstruyó desde ese commit; la prueba aislada de `UtcTimestamp` dentro de Docker devolvió `2026-12-16T15:30:45.123456Z`; una consulta HTTP real devolvió `assigned_at` y `estimated_delivery` terminados en `Z` y `actual_delivery: null`. Es una comprobación puntual y no sustituye las pruebas de la sección 14.
   - **React.** Superó 440 pruebas distribuidas en las zonas de ejecución `UTC`, `America/Bogota`, `America/New_York` y `Asia/Tokyo`, con el DOM idéntico en las cuatro.
   - **Flutter.** Sigue sin implementación Dart: su interpretación de fechas no está implementada ni comprobada.
-  - **n8n.** WF2 completo no está implementado ni exportado, de modo que la interpretación UTC de su lógica no está comprobada. El prototipo parcial no calcula ni interpreta fechas.
+  - **n8n.** WF2 completo no está implementado ni exportado. La interpretación UTC de su lógica se probó de forma aislada en F2b, en cuatro zonas; dentro de n8n no está comprobada. El prototipo parcial no calcula ni interpreta fechas.
 - **Datos existentes.** La coherencia temporal de los datos ya almacenados no está verificada. El spec exige esa verificación antes de dar por implantada la convención UTC, separando recuentos informativos, inconsistencias reales y excepciones ya aceptadas, y sin corregir datos automáticamente. Este README no registra su resultado.
-- **Estado de n8n.** La instancia de n8n comprobada es la versión 2.34.4. Una primera comprobación informó cero workflows procesados; ese resultado no permitía determinar cuántos workflows estaban configurados o activos. Una comprobación posterior encontró un prototipo parcial de WF2, auditado más abajo («Prototipo parcial de WF2»).
-- **Implementación, configuración y pruebas.** Este README no declara que WF1 esté implementado, configurado ni probado: no hay evidencia registrada de ello. WF2 completo tampoco está implementado ni exportado: lo único que existe es el prototipo parcial de la sección siguiente, que no cumple el contrato del spec. Para WF2 siguen pendientes las pruebas de lógica aislada y de integración completa (spec, sección 14). Se registrará aquí cada workflow cuando exista una exportación versionada en `automation/` (sin credenciales), su configuración en la instancia y una prueba ejecutada con su resultado.
+- **Estado de n8n.** La versión 2.34.4 es la **informada** en una comprobación anterior de la instancia: no hay captura versionada (Settings/About o CLI) y no prueba la versión actual. Una primera comprobación informó cero workflows procesados; ese resultado no permitía determinar cuántos workflows estaban configurados o activos. Una comprobación posterior encontró un prototipo parcial de WF2, auditado más abajo («Prototipo parcial de WF2»).
+- **Implementación, configuración y pruebas.** Este README no declara que WF1 esté implementado, configurado ni probado: no hay evidencia registrada de ello. No hay evidencia de que exista el workflow completo de WF2 ni hay exportación: lo documentado en la instancia existente es el prototipo parcial de la sección siguiente, a partir de una comprobación anterior (su existencia actual no se ha verificado), y no cumple el contrato del spec. Las pruebas informadas en una instancia aislada (sección F3a) son experimentos no versionados. La matriz de pruebas aisladas de F2b ya se ejecutó y su resultado está registrado en «F2b de WF2: lógica canónica aislada»; siguen pendientes la integración real con n8n y las verificaciones del workflow exportado (spec, sección 14). Se registrará aquí cada workflow cuando exista una exportación versionada en `automation/` (sin credenciales), su configuración en la instancia y una prueba ejecutada con su resultado.
 
 ## Prototipo parcial de WF2
 
@@ -41,7 +41,7 @@ Auditoría del prototipo encontrado en la instancia de n8n contra los criterios 
 | Usa únicamente rutas autorizadas a la identidad de servicio | Cumple | La única llamada es `PATCH /api/shipments/{id}/risk`, una de las cuatro operaciones de la sección 10.2. |
 | Credenciales en el sistema de credenciales de n8n | Cumple en parte | Usa una credencial de tipo Header Auth; sin exportación no se ha verificado que ningún nodo o parámetro contenga el valor. |
 
-**Faltan para el contrato completo.** Consulta de la lista y validación completa antes del primer `PATCH`; cálculo con la fórmula; instante de referencia único por pasada; «Datos válidos para el cálculo de WF2»; política de «Errores de FastAPI en WF2»; validación de la respuesta del `PATCH` (mismo `id`, score igual al enviado con tolerancia de 1e-9). **Pendientes de ejecutar y registrar:** pruebas de lógica aislada y de integración completa de WF2 (spec, sección 14). La decisión de completar o reemplazar el prototipo está pendiente.
+**Faltan para el contrato completo.** Consulta de la lista y validación completa antes del primer `PATCH`; cálculo con la fórmula; instante de referencia único por pasada; «Datos válidos para el cálculo de WF2»; política de «Errores de FastAPI en WF2»; validación de la respuesta del `PATCH` (mismo `id`, score igual al enviado con tolerancia de 1e-9). **Pendiente de ejecutar y registrar:** las pruebas de integración completa de WF2 (spec, sección 14); la lógica aislada se probó después, en F2b. La decisión de completar o reemplazar el prototipo está pendiente.
 
 ---
 
@@ -117,3 +117,120 @@ Huella SHA-256 de las 3510 salidas:
 `616e9e4807eb55857521ee2caac9935726fd6fae0d2ae697e718b60d9f3d83c2`
 
 La huella coincide con la ejecución comunicada por el entorno de Claude. Esta reproducción confirma el resultado en el entorno local del autor con Node.js v24.19.0. No demuestra compatibilidad con la versión de Node.js utilizada por n8n ni sustituye las pruebas de integración pendientes.
+
+---
+
+## F3a de WF2: contrato de integración con n8n
+
+**Estado.** F3a es documental: define en `CARGOFLOW_MASTER_SPEC.md` el contrato de integración de los fragmentos canónicos de F2b con n8n («Fase F3a de WF2: contrato de integración con n8n», sección 9, y «Integración con n8n (fase F3b)», sección 14) y deja definida F3b, la fase posterior que implementa el workflow y lo valida en n8n. F3a no está aprobada y F3b no ha comenzado. Esta sección no sustituye lo anterior: la lógica canónica de F2b y su evidencia (sección «F2b de WF2: lógica canónica aislada») no cambian, y lo que se afirma aquí del comportamiento de n8n es evidencia informada, documentación consultada o lectura de código, no una verificación.
+
+| Elemento | Estado |
+|---|---|
+| Prototipo parcial de dos nodos (sección «Prototipo parcial de WF2») | Documentado a partir de una comprobación anterior de la instancia; su existencia actual no se ha verificado. No es WF2 |
+| Experimentos en la instancia aislada, incluida una adaptación experimental de errores | Informados por el autor y no versionados. No son el workflow completo ni los adaptadores del contrato |
+| Workflow completo conforme a F3a | No hay evidencia de que exista; el repositorio no contiene ninguno |
+| Adaptadores del contrato | No implementados |
+| Exportación final versionada | No existe |
+| Pruebas `M-01` a `M-24` de F3b y `P-01` a `P-04` | Ninguna ejecutada |
+
+**Archivos de esta entrega F3a.**
+
+La fuente normativa y única fuente de verdad del contrato es `CARGOFLOW_MASTER_SPEC.md`. Este README registra evidencia, estado y resultados de validación; no sustituye ni amplía el contrato definido en la especificación.
+
+La entrega incluye además seis artefactos auxiliares de la investigación sintética de `runIndex`, ubicados en `automation/investigacion-runindex/`:
+
+- `SHA256SUMS`
+- `harness.js`
+- `package.json`
+- `package-lock.json`
+- `reproducir.sh`
+- `salida.txt`
+
+Estos artefactos documentan y permiten reproducir la investigación; no son el workflow WF2, no implementan sus adaptadores ni forman parte de su runtime. Las dependencias de `package.json` y `package-lock.json` pertenecen exclusivamente al arnés de investigación y se instalan en una carpeta temporal. No añaden dependencias de ejecución a CargoFlow.
+
+`automation/wf2/` (código y pruebas históricas de F2b) permanece idéntico.
+
+**Evidencia informada de la instancia aislada.** El autor informó las siguientes pruebas en una instancia aislada de n8n 2.34.4, con el nodo HTTP Request en su versión 4.5. No están versionadas en el repositorio: no hay exportaciones, datos de ejecución ni capturas, la fecha de cada prueba no está registrada y no se generaliza a otras versiones ni configuraciones.
+1. `GET` real de FastAPI con `X-N8N-API-Key`.
+2. Recepción de un Shipment real.
+3. Validación con el fragmento canónico `validar()`.
+4. Cálculo real con `calcular()`, con `BigInt`.
+5. `PATCH` real, con la persistencia confirmada por un `GET` posterior.
+6. Clasificación de respuestas reales 200, 400, 401, 403, 404 y 422.
+7. Clasificación de respuestas 500 y 503 **simuladas** con servidores auxiliares: no las generó el `PATCH` real de FastAPI.
+8. Captura de `ECONNREFUSED` con un servidor auxiliar.
+9. Captura de `ECONNABORTED` con mensaje de timeout, por un timeout real de 1.000 ms con otro servidor auxiliar.
+10. Una adaptación experimental de los errores de n8n a las entradas de `clasificar()`.
+
+Con `On Error: Continue (using error output)`, los objetos de error pudieron consumirse conectando el Code a la salida principal (`Success`), mientras que la salida de error no entregó los datos esperados. Esa observación es de esa versión y esa configuración; F3a no la generaliza: el contrato exige conectar todas las salidas activas y reconocer los ítems por su estructura. La lectura del código de 2.34.4 (más abajo) ofrece una explicación posible, no confirmada en la instancia: el motor no reconoce como error el ítem `{ error, details }`.
+
+**Lo que esa evidencia no demuestra.** No cubre la captura del reloj con `Date.now()` en un nodo Code, Loop Over Items (salida `done`, cero ítems, correlación de ítems), Stop And Error, el resumen, la lista vacía ni todos los Shipments omitidos, el Schedule Trigger, la conservación de ejecuciones ni la concurrencia. Tampoco hay una prueba con un 503 real de FastAPI ni con 5xx reales.
+
+**Documentación de n8n consultada.** Se consultó la documentación pública de n8n (docs.n8n.io) para fundamentar el diseño. Describe versiones actuales, no sustituye la verificación en la versión fijada y no se tomó como evidencia de la instancia:
+- HTTP Request, historial de versiones: el nodo 4.5 está disponible desde n8n 2.33.0 y añade `details` a ítems de error cuando `On Error` continúa. La documentación lo describe para cada ítem de error, con mensaje, código HTTP y cuerpo. En el código de 2.34.4 solo lo llevan los errores de una petición ya creada, y sin respuesta HTTP esos dos campos no contienen un código HTTP ni un cuerpo. El contrato sigue al código («Lectura estática», más abajo).
+- HTTP Request, formato de respuesta: la documentación dice que con `Response Format: Text` el cuerpo se mantiene como texto y que con JSON o Autodetect una lista se divide en un ítem por elemento. Para la configuración de WF2, el código de 2.34.4 muestra otra cosa: solo los objetos y arrays se convierten en texto, y con respuesta completa las listas no se dividen.
+- Ajustes del nodo: la documentación dice que `Always Output Data` devuelve un ítem vacío cuando el nodo no devuelve datos; en el código lo decisivo es que la salida principal quede vacía, aunque haya datos en la de error. `Execute Once` procesa solo el primer ítem.
+- Loop Over Items: la documentación dice que la salida `done` combina todos los datos, sin precisar cuáles; por eso F3a no supone su contenido.
+- Referencia a otros nodos: la referencia de expresiones dice que `first()`, `last()` y `all()` sin `runIndex` toman la primera ejecución del nodo; otras páginas de la documentación hablan de la ejecución actual o de la más reciente, y el código de 2.34.4 selecciona la ejecución más reciente. El contrato no depende de ello. En un nodo Code, `itemMatching` recupera el ítem vinculado al de entrada; n8n vincula automáticamente los ítems cuando hay uno solo.
+
+**Lectura estática del código de n8n (2026-12-26 y 2026-12-27).** Se leyó el código público de `n8n-io/n8n`, etiqueta `n8n@2.34.4` (commit `a2526d8e9e0c6c081f48f092152db3e5c938fe06`). No es una ejecución ni demuestra que la imagen en uso contenga ese código. El detalle (`L-1` a `L-12`) está en el spec, «Fase F3a de WF2». Lo principal, que F3b debe confirmar:
+- Con respuesta completa y `Response Format: Text`, el HTTP Request 4.5 emite un ítem por cada ítem de entrada o falla. Con esa respuesta, una lista JSON no se divide.
+- Con `Continue (using error output)`, un error de una petición ya creada (`{ error, details }`) sale por la salida principal, y lo que el nodo lanza antes de crearla (`{ error }`), por la de error. Sin respuesta HTTP, `details.httpCode` puede ser el código del error y `details.body` es `null`.
+- `Always Output Data` solo mira la salida principal; combinado con la salida de error puede ejecutar dos veces el adaptador.
+- El modo `Text` no garantiza que el cuerpo llegue como texto ni que sea el original: solo vuelve a serializar objetos y arrays; un número, un booleano o `null` llegan como primitivos, y un cuerpo vacío queda sin valor.
+- Si no se desactiva expresamente, el nodo sigue las redirecciones.
+- Si una iteración no devuelve ningún ítem a Loop Over Items, no hay `done`.
+- `all()` usa la salida `0` cuando no encuentra conexión entre el nodo que evalúa y el nodo leído (`sourceIndex ?? 0`): leer «resumen» desde otra rama no provoca por sí solo un error de conexión. Falta comprobarlo con el workflow exportado (M-10); no convierte la guardia en una garantía.
+- La sintaxis anterior `$node["nombre"].runIndex` devuelve el índice de la última ejecución registrada de un nodo, o `-1` sin datos; `$('nombre')` no la tiene. La documentación oficial de la fecha de la etiqueta no menciona `$node` (`n8n-docs`, commit `1074136`), así que no es un contrato estable.
+- `isExecuted` solo indica que un nodo tiene datos de ejecución. En 2.34.4, sin `runIndex`, `first()`, `last()` y `all()` seleccionan la ejecución más reciente del nodo, en expresiones y en nodos Code; dentro de esa ejecución devuelven, respectivamente, el primer ítem, el último y todos.
+
+**Comprobaciones en el entorno de trabajo de Claude (2026-12-26 y 2026-12-27), no en n8n ni en la máquina del autor.** Node.js v22.24.0.
+- Se cargaron los fragmentos con `tests/harness.js` y el oráculo de `tests/oraculo.js`, sin modificarlos: con `{ "tipo": "fallo", "fallo": "no_reconocido" }`, `validar` y `clasificar` dan `resultado_inesperado` y `detener`; el oráculo da `resultado_incierto` y `detener`.
+- Con `axios` 1.18.0 aislado (la versión que declara ese código; no es el nodo de n8n), un cuerpo JSON interpretado y vuelto a serializar cambia `0.700000000000000` por `0.7`.
+- `createErrorDetails`, copiado del código de 2.34.4 (solo se cambió la forma de importar), con `n8n-workflow` 2.34.2 (la versión que declara esa etiqueta) y `axios` 1.18.0 aislados: `ECONNREFUSED`, un timeout y una URL mal formada dan `{ error, details }`, con `httpCode` igual al código del error y `body` en `null`. No es el nodo ni n8n en ejecución.
+- `validar` y `clasificar`, sin modificar, con `cuerpo` `null`, números, booleanos, `""` y texto: en un 200 dan `error_de_contrato` y en un 500 del `PATCH`, `resultado_incierto`.
+- La condición de la guardia candidata, `$('resumen').isExecuted && $('resumen').all().length === 1`, evaluada con el motor de expresiones de `n8n-workflow` 2.34.2 y datos de ejecución sintéticos: es falsa si «resumen» no se ejecutó, no entregó ítems o entregó dos en una ejecución; es **verdadera** con un ítem inválido, con dos ejecuciones de un ítem y con una primera ejecución sin ítems seguida de otra con uno. En otra evaluación de la misma versión, con dos ejecuciones de varios ítems cada una, las tres lecturas sin `runIndex` seleccionaron la ejecución más reciente y, dentro de ella, `first()` devolvió el primer ítem, `last()` el último y `all()` todos. Con «resumen» en una rama y el nodo evaluador en otra, sin conexión descubrible, la condición fue verdadera con un único ítem y no hubo error de conexión. Nada de esto es n8n ejecutando un workflow, y no se generaliza a otras versiones.
+- `$node["resumen"].runIndex === 0` añadida a la condición candidata (2026-12-27), con el motor de ejecución `n8n-core` 2.34.2, el nodo IF 2.3 compilado de la etiqueta, `n8n-workflow` 2.34.2, `@n8n/expression-runtime` 0.25.0 e `isolated-vm` 6.2.0; los nodos que producen las ejecuciones de «resumen» eran sustitutos. Los motores `legacy` y `vm` dieron lo mismo. El arnés, sus dependencias fijadas y su salida están en `automation/investigacion-runindex/`; `bash automation/investigacion-runindex/reproducir.sh` repite la matriz y falla si difiere de `salida.txt`. Se reprodujo desde cero el 2026-12-27 con Node.js 22.24.0 (npm 10.9.9) y 24.19.0 (npm 11.21.3), en Linux x64. En su salida, `reg n / m` son `n` entradas de «resumen» en `runData` frente a `m` llamadas a `execute()` del nodo sustituto; no son `m` ejecuciones equivalentes del nodo: en K la segunda llamada devuelve `null` y no deja entrada, y en L las dos llamadas son dos intentos de una misma ejecución. En la tabla, «ejecución» significa una entrada en `runData`. Resultado de cada condición:
+
+| Datos de «resumen» | `runIndex` | Candidata | Con `runIndex === 0` |
+|---|---|---|---|
+| Sin datos | -1 | Falsa | Falsa |
+| Una ejecución sin ítems o con dos | 0 | Falsa | Falsa |
+| Una ejecución con un ítem, válido o inválido | 0 | Verdadera | Verdadera |
+| Dos o tres ejecuciones de un ítem | 1 o 2 | Verdadera | Falsa |
+| Dos ejecuciones: la primera sin ítems y la última con uno | 1 | Verdadera | Falsa |
+| Dos ejecuciones: la última sin ítems o con dos | 1 | Falsa | Falsa |
+| Dos llamadas al nodo sustituto, la segunda devuelve `null` y no deja entrada en `runData` | 0 | Verdadera | Verdadera |
+| Una ejecución con un reintento tras fallar: dos llamadas y una entrada en `runData` | 0 | Verdadera | Verdadera |
+
+**Interpretación de `estado` en la salida A-L.** El campo procede de `run.status`, es decir, del estado final de la ejecución sintética administrada por `WorkflowExecute`. Los nodos `test.pass` utilizados como inicio y como destinos de las salidas del IF devuelven los ítems que reciben sin validar la condición. Por eso `estado success` puede aparecer tanto cuando la condición es verdadera como cuando es falsa: significa que la ejecución sintética terminó sin una excepción que la hiciera fallar. El resultado de cada condición está en las columnas `actual` y `alt`. `estado success` no demuestra que la guardia haya aceptado el caso, que R-END esté garantizado ni que un workflow real de n8n haya terminado correctamente.
+
+**Reproducción independiente en el entorno local del autor (2026-12-27).** Se ejecutó `./automation/investigacion-runindex/reproducir.sh` desde la raíz del Worktree en Linux x86_64, con Node.js v24.19.0 y npm 11.17.0. El script verificó las huellas de los artefactos, obtuvo la etiqueta y el commit fijados de n8n, instaló las dependencias con `npm ci`, reconstruyó `isolated-vm`, compiló el nodo IF y comprobó su huella. Los motores `legacy` y `vm` produjeron la misma matriz A-L y la comparación con `salida.txt` terminó con `OK: la matriz coincide con salida.txt`. Esta reproducción verifica el arnés sintético en ese entorno local; no equivale a ejecutar un workflow en una instancia real de n8n ni sustituye las pruebas de F3b.
+
+**Identidad del entorno (pendiente de captura).** El spec exige registrar aquí la identidad de la instancia antes de dar por válido un resultado de integración («Identidad del entorno de n8n»). Hoy no hay ningún dato capturado:
+
+| Identidad | Valor registrado |
+|---|---|
+| Versión de n8n de la instancia aislada | Pendiente de captura (informada: 2.34.4) |
+| Referencia de imagen declarada, con su digest si lo declara | Pendiente de captura |
+| Digest de repositorio (`RepoDigests`) de la imagen en ejecución | Pendiente de captura |
+| Identificador local (`Id`) de la imagen en ejecución | Pendiente de captura |
+| `typeVersion` del nodo HTTP Request y de los demás nodos | Pendiente de captura (informado: 4.5 para HTTP Request) |
+| Versión de Node.js de n8n | Pendiente de captura |
+| Motor de expresiones (`N8N_EXPRESSION_ENGINE`) | Pendiente de captura |
+
+**Decisiones de F3a.** El detalle y el efecto de cada una están en «Estado de las decisiones de F3a» del spec.
+- Definidas como contrato, sin cerrar y con su validación en n8n pendiente (el spec indica las pruebas de cada una): el reconocimiento estructural de lo que entrega un HTTP Request; el valor `no_reconocido` (el código de F2b ya lo clasifica; su oráculo y sus pruebas no lo cubren; para el `PATCH` queda sujeto a `F3a-P4`); `ECONNREFUSED` como `comunicacion`; `Response Format: Text` con respuesta completa; los nodos Code en el modo «una vez para todos los ítems»; la correlación por vinculación de ítems; el nodo «resumen»; la garantía mínima; la prueba de un 503 real y la identidad del entorno. Los tres criterios de cierre están definidos y son documentales.
+- **R-END está definido como requisito, no como garantía:** ninguna ejecución puede terminar como correcta sin un único resumen válido, y no hay un mecanismo demostrado que lo impida en todos los casos.
+- Bloquean F3b: `F3a-P1`, ubicación del adaptador (recomendada B, archivo separado; sin aprobar), que bloquea el inicio; y `F3a-P3`, mecanismo preventivo de R-END, que bloquea el cierre. Además, `F3a-P2` y `F3a-P6` no bloquean el inicio, pero deben quedar decididas y documentadas, con su evidencia, antes de declarar F3b cerrada. Para `F3a-P3` se recomienda una guardia desde el Schedule Trigger, sin `Always Output Data` en los HTTP Request; no detecta dos ejecuciones de «resumen» ni un contenido inválido, así que no basta por sí sola. Se investigó añadir `$node["resumen"].runIndex === 0`: detecta las repeticiones en la prueba sintética, pero depende de una propiedad no documentada y no está adoptada.
+- Otras pendientes: `F3a-P2`, `On Error` (recomendada `Continue` si M-02 confirma la lectura del código); `F3a-P4` (recomendado no cambiar F2b); `F3a-P5`, ubicación de las pruebas nuevas (recomendado fuera de `automation/wf2/tests/`); `F3a-P6`, propiedades verificadas de la exportación.
+- Bloquean la producción: `F3a-P7` (vigilancia de R-END), `F3a-P8` (exclusión entre ejecuciones) y `F3a-P9` (límite de espera de bloqueo del `PATCH` de riesgo).
+
+**Qué sigue pendiente.**
+- F3b: el workflow, su exportación, los adaptadores, su composición con los fragmentos y las pruebas `M-01` a `M-24`.
+- Las pruebas previas a la producción `P-01` a `P-04`.
+- La captura de la identidad del entorno y de las estructuras que entrega n8n 2.34.4.
+- La demostración de R-END en n8n (`M-02`, `M-03` y `M-10`), un mecanismo para los casos que la guardia candidata no detecta y las decisiones de F3a listadas arriba.
+- La integración con FastAPI y PostgreSQL, y la verificación de los nodos de n8n, siguen pendientes.
+- La exclusión entre ejecuciones sigue pendiente y es bloqueante para producción.
+- La versión de Node.js del entorno de las pruebas de F2b no se considera equivalente a la de n8n.
