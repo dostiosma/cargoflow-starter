@@ -227,28 +227,70 @@ El contenedor declara una referencia fijada por digest y su `RepoDigests` coinci
 
 La captura del inventario temporal completó M-01: quedaron registrados los typeVersion de los nodos inventariados y las propiedades de esa exportación. La exportación final de WF2 se verificará mediante M-23. Esta captura no valida por sí sola la integración funcional de WF2 con n8n.
 
-**Sonda `M-02` del HTTP Request (informada por el autor; registro incompleto).** Se ejecutaron 17 escenarios en cuatro configuraciones: 68 combinaciones.
+**Sonda `M-02` del HTTP Request (evidencia ampliada informada por el autor; registro todavía incompleto).**
 
-| Configuración | `On Error` | `Always Output Data` |
-|---|---|---|
-| A | `Continue (using error output)` | Desactivado |
-| B | `Continue (using error output)` | Activado |
-| C (adoptada) | `Continue` | Desactivado |
-| D | `Continue` | Activado |
+Se ejecutó la matriz de cuatro configuraciones en el workflow borrador `M-02-sonda-http-request`, en la instancia aislada de n8n 2.34.4, con HTTP Request `typeVersion` 4.5 (identidad capturada mediante M-01). El workflow de sonda utilizado en esta matriz tenía un Manual Trigger y un HTTP Request, sin un nodo Code de sondeo conectado a sus salidas. Las ejecuciones se hicieron individualmente con `Execute step`, cambiando la URL según el escenario. Por tanto, se observaron directamente las salidas del HTTP Request, no la entrada ni la salida de un adaptador Code.
 
-Resultados informados:
-- En A y B, las respuestas HTTP y los errores `{ error, details }` observados llegaron por la salida principal.
-- Con una credencial inexistente y con una URL sin esquema, `error` fue una cadena, sin `details`: en A llegaron por la salida de error; en B también llegaron por la salida de error.
-- En B, esos dos escenarios produjeron además un ítem vacío `{}` por la salida principal. Al aislar las conexiones, se confirmó que el nodo de sondeo se ejecutaba por ambas rutas: recibió `{}` por la salida principal y el error real por la salida de error.
-- En C y D, los 17 escenarios llegaron por la única salida principal. No se observó duplicación, incluidos los escenarios de credencial inexistente y URL sin esquema.
-- D tenía `Always Output Data` activado y tampoco presentó duplicación. La decisión de desactivarlo en la configuración contractual corresponde a la opción C adoptada por F3a-P2; no implica que D haya fallado.
-- El 503 lo simuló un servidor auxiliar: no lo generó FastAPI y no cuenta para `F3a-9`.
+Configuración común: método GET; credencial Header Auth desechable seleccionada (`M02descartable-05`); `Never Error` activado; `Response Format: Text`; `Include Response Headers and Status` activado; redirecciones y reintentos desactivados; timeout de 1.000 ms. No se modificaron esos parámetros al comparar A-D.
 
-Limitaciones del registro:
-- No se registraron sistemáticamente los conteos de invocaciones ni los estados finales de todos los escenarios, que `M-02` exige.
-- Este registro no incluye la fecha ni el procedimiento de la sonda, sus estructuras saneadas ni los conjuntos de propiedades, y no vincula sus resultados con la versión, el digest en ejecución y los `typeVersion`.
-- M-01 quedó superada y la identidad del entorno ya está registrada. Sin embargo, las omisiones de este registro de M-02 siguen impidiendo declararla superada: faltan la fecha y el procedimiento, las estructuras saneadas y los conjuntos de propiedades; tampoco se registraron sistemáticamente los conteos de invocaciones y los estados finales.
-- La sonda no demuestra R-END ni el comportamiento de WF2.
+La matriz prevista contiene 17 escenarios por configuración: 68 combinaciones. Se ejecutaron 16 escenarios en cada configuración y quedó bloqueado uno (credencial ausente): **64 ejecuciones y 4 escenarios bloqueados**. C-01 tuvo un intento inicial que devolvió un error de URL; se repitió y la ejecución incluida en la matriz obtuvo HTTP 200. El intento inicial no forma parte de las 64 ejecuciones contabilizadas.
+
+| Configuración | `On Error` | `Always Output Data` | Ejecutados | Bloqueados |
+|---|---|---:|---:|---:|
+| A | `Continue (using error output)` | Desactivado | 16 | 1 |
+| B | `Continue (using error output)` | Activado | 16 | 1 |
+| C (adoptada) | `Continue` | Desactivado | 16 | 1 |
+| D | `Continue` | Activado | 16 | 1 |
+| **Total** | | | **64** | **4** |
+
+**Resultados observados y estructuras saneadas.**
+
+Las respuestas HTTP observadas tienen las propiedades de primer nivel `headers`, `statusCode` y `statusMessage`, y `body` cuando existe. `headers` es un objeto. El tipo y la presencia de `body` varían:
+
+| Escenario | Resultado observado |
+|---|---|
+| 200, lista | `body` es texto JSON: `[{"probe":"list"}]` |
+| 200, lista vacía | `body` es el texto `[]` |
+| 200, objeto | `body` es texto JSON: `{"probe":true}` |
+| 200, número | `body` es el número `42` |
+| 200, booleano | `body` es el booleano `true` |
+| 200, `null` | `body` existe y su valor es `null` |
+| 200, cadena JSON | `body` es la cadena `texto-json` |
+| 200, texto plano | `body` es la cadena `texto plano de prueba`; `content-type` es `text/plain; charset=utf-8` |
+| 200, cuerpo vacío | No existe la propiedad `body`; se conservan cabeceras y estado |
+| 400 | `body` es `Error 400 simulado`; estado 400 `Bad Request` |
+| 302 | `body` es `Redireccion simulada`; estado 302 `Found`; cabecera `location: /200-list`. No se siguió la redirección |
+| 503 | `body` es `Error 503 simulado`; estado 503 `Service Unavailable`. Lo generó el servidor auxiliar del puerto 8081, no FastAPI |
+| Conexión rechazada | `error` es un objeto con `message`, `name`, `stack` y `code`; `code` es `ECONNREFUSED`. `details` es un objeto con `message`, `httpCode`, `body` y `context`; `httpCode` es `ECONNREFUSED`, `body` es `null` y `context.itemIndex` es `0` |
+| Timeout | `error` es un objeto con `message`, `name`, `stack` y `code`; `code` es `ECONNABORTED`. `details` contiene `message`, `httpCode`, `body` y `context`; `httpCode` es `ECONNABORTED`, `body` es `null` y `context.itemIndex` es `0` |
+| URL con esquema mal formada (`http://[::1`) | `error` es un objeto con `code: ERR_INVALID_URL` e `input: http://[::1`. `details` contiene `message`, `httpCode`, `body` y `context`; `httpCode` es `ERR_INVALID_URL` y `body` es `null` |
+| Credencial ausente | **Bloqueado:** n8n no permitió ejecutar el nodo sin seleccionar una credencial. No se obtuvo una respuesta ni se capturó la forma de un error producido por esa condición |
+| URL sin esquema | `error` es una cadena que indica que la URL debe comenzar por `http` o `https`; no se observó `details` |
+
+Los elementos de respuesta HTTP y los errores de petición que sí se ejecutaron produjeron un ítem por salida observada, salvo el caso B-17 descrito a continuación. Los errores sin respuesta HTTP no deben interpretarse como códigos HTTP: `details.httpCode` conserva el código interno del error de red o de URL.
+
+**Rutas observadas por configuración.**
+
+- **A:** las respuestas HTTP llegaron por la salida principal. La URL sin esquema llegó por la salida de error. La ruta concreta de los errores `ECONNREFUSED`, timeout y URL mal formada no quedó registrada explícitamente en la evidencia de esa configuración.
+- **B:** las respuestas HTTP llegaron por la salida principal. En `ECONNREFUSED`, timeout y URL mal formada, el usuario confirmó un ítem con el error por `Success` y salida vacía por `Error`. En la URL sin esquema (B-17), `Success` produjo un ítem vacío `{}` y `Error` produjo el ítem con el error textual. Cada salida produjo un ítem.
+- **C:** los 16 escenarios ejecutables produjeron un ítem por la única salida principal. Incluye errores de conexión, timeout, URL mal formada y URL sin esquema.
+- **D:** los 16 escenarios ejecutables produjeron un ítem por la única salida principal. No se observó un `{}` adicional, incluidos los errores de conexión, timeout, URL mal formada y URL sin esquema.
+
+La credencial ausente quedó bloqueada en A, B, C y D; no debe contarse como un error observado ni como un escenario superado. Los ensayos ejecutables utilizaron la credencial seleccionada.
+
+El 503 lo generó el servidor auxiliar del puerto 8081, no FastAPI. El puerto 8082 se utilizó para provocar `ECONNREFUSED` y el puerto 8083 para el timeout. El fixture principal del puerto 8080 generó los demás casos HTTP. Las respuestas HTTP capturadas en C y D incluyen cabeceras `Date` del 2026-12-30 UTC, correspondientes al 2026-12-29 en la zona `America/Bogota`.
+
+**Limitaciones que mantienen M-02 incompleta.**
+
+- La matriz no incluyó el nodo Code de sondeo exigido por M-02. No se capturaron sus entradas, sus salidas ni sus invocaciones por escenario y configuración.
+- Tampoco se registró sistemáticamente el estado final de la ejecución de n8n para cada escenario.
+- La ausencia de credencial no pudo ejecutarse; por tanto, su forma de error y su ruta no están verificadas por esta matriz.
+- La ruta de salida de los tres errores de petición ya creada en A no quedó documentada explícitamente.
+- Los resultados y estructuras se informaron durante la sesión, pero no se versionaron exportaciones ni datos de ejecución saneados de la sonda.
+- La identidad de n8n y el inventario de nodos constan en M-01; esta evidencia no incluye una exportación de M-02 que permita auditar de manera independiente el cableado y las propiedades de cada ejecución.
+- La sonda no demuestra R-END ni el comportamiento del workflow completo de WF2.
+
+Por tanto, M-02 **no se declara superada**. La matriz aporta evidencia observada para los 16 escenarios ejecutables de cada configuración y permite precisar el comportamiento de A-D, pero no satisface todavía todos los registros exigidos por la prueba M-02.
 
 **Decisiones de F3a.** El detalle y el efecto de cada una están en «Estado de las decisiones de F3a» del spec.
 - Definidas como contrato, sin cerrar y con su validación en n8n pendiente (el spec indica las pruebas de cada una): el reconocimiento estructural de lo que entrega un HTTP Request; el valor `no_reconocido` (el código de F2b ya lo clasifica; su oráculo y sus pruebas no lo cubren; para el `PATCH` queda sujeto a `F3a-P4`); `ECONNREFUSED` como `comunicacion`; `Response Format: Text` con respuesta completa; los nodos Code en el modo «una vez para todos los ítems»; la correlación por vinculación de ítems; el nodo «resumen»; la garantía mínima; la prueba de un 503 real y la identidad del entorno. Los tres criterios de cierre están definidos y son documentales.
