@@ -207,7 +207,7 @@ Con `On Error: Continue (using error output)`, los objetos de error pudieron con
 
 **Reproducción independiente en el entorno local del autor (2026-12-27).** Se ejecutó `./automation/investigacion-runindex/reproducir.sh` desde la raíz del Worktree en Linux x86_64, con Node.js v24.19.0 y npm 11.17.0. El script verificó las huellas de los artefactos, obtuvo la etiqueta y el commit fijados de n8n, instaló las dependencias con `npm ci`, reconstruyó `isolated-vm`, compiló el nodo IF y comprobó su huella. Los motores `legacy` y `vm` produjeron la misma matriz A-L y la comparación con `salida.txt` terminó con `OK: la matriz coincide con salida.txt`. Esta reproducción verifica el arnés sintético en ese entorno local; no equivale a ejecutar un workflow en una instancia real de n8n ni sustituye las pruebas de F3b.
 
-**Identidad del entorno (captura parcial: 2026-12-28).** La captura de la instancia aislada se realizó con Docker en ejecución. La identidad de imagen, versión y runtime quedó registrada. M-01 continúa parcial hasta capturar los nodos y la exportación de WF2.
+**Identidad del entorno (capturas parciales: 2026-12-28 y 2026-12-29).** La captura de la instancia aislada se realizó con Docker en ejecución. La identidad de imagen, versión y runtime quedó registrada. El inventario temporal de nodos se capturó el 2026-12-29; M-01 continúa parcial hasta contrastar sus typeVersion y propiedades con la exportación definitiva de WF2.
 
 | Identidad | Valor registrado |
 |---|---|
@@ -218,12 +218,14 @@ Con `On Error: Continue (using error output)`, los objetos de error pudieron con
 | Versión de Node.js de n8n | `v24.18.0` |
 | Zona horaria del proceso | `TZ=America/New_York`; `GENERIC_TIMEZONE=America/New_York` |
 | Motor backend (`N8N_EXPRESSION_ENGINE`) | Variable no definida. Para n8n 2.34.4, el valor predeterminado documentado del motor backend es `legacy` (no se fijó mediante variable de entorno). Fuente: https://github.com/n8n-io/n8n-docs/blob/main/docs/deploy/host-n8n/configure-n8n/expression-engines.md. |
-| `typeVersion` del nodo HTTP Request y de los demás nodos | Pendiente de capturar desde la exportación. `4.5` para HTTP Request sigue siendo un dato informado, no verificado en esta captura. |
-| Propiedades de la exportación de WF2 | Pendientes: la exportación final todavía no existe. |
+| `typeVersion` de los nodos | Inventario temporal capturado el 2026-12-29: Schedule Trigger 1.3; Code (5) 2; HTTP Request (2) 4.5; Loop Over Items (`splitInBatches`) 3; Stop And Error 1; Switch 3.4; IF 2.3; Split Out 1. La exportación final de WF2 deberá verificarse nuevamente mediante M-23. |
+| Propiedades de la exportación | Capturadas en el JSON del inventario temporal; las propiedades de la exportación final de WF2 siguen pendientes. |
 
 El contenedor declara una referencia fijada por digest y su `RepoDigests` coincide con ese digest. El identificador local se registra por separado, aunque su valor hexadecimal coincida.
 
-La captura no demuestra todavía la identidad completa de los nodos ni las propiedades de la exportación. Por tanto, no se declara M-01 superada. Tampoco se considera validada la integración de WF2 con n8n.
+**Inventario temporal de nodos (2026-12-29; no es WF2).** Se exportó el borrador `M-01-inventario-nodos-wf2`, con 13 nodos, `active: false` y cero conexiones efectivas. La exportación contiene las propiedades de primer nivel `name`, `nodes`, `pinData`, `connections`, `active`, `settings`, `versionId`, `meta`, `nodeGroups`, `id` y `tags`. En `settings` aparecen `executionOrder`, `binaryMode` y `availableInMCP`, con valores `v1`, `separate` y `false`, respectivamente. `meta` contiene `instanceId`. Los objetos de nodo tienen las propiedades `id`, `name`, `parameters`, `position`, `type` y `typeVersion`. No aparece la propiedad `credentials` en ninguno. Las propiedades de `parameters` observadas por tipo son: Code (`jsCode`), HTTP Request (`options`), Loop Over Items (`options`), Stop And Error (ninguna), Switch (`options`, `rules`), IF (`conditions`, `options`), Split Out (`options`) y Schedule Trigger (`rule`). Los Code conservan el código de ejemplo predeterminado de n8n. Este inventario solo captura tipos, versiones y estructura; no es una implementación de WF2 ni su exportación final. Los datos definitivos deberán contrastarse nuevamente con la exportación de WF2 mediante M-23.
+
+La captura del inventario temporal no demuestra todavía la identidad completa de los nodos ni las propiedades de la exportación final de WF2. Por tanto, M-01 continúa parcial. Tampoco se considera validada la integración de WF2 con n8n.
 
 **Sonda `M-02` del HTTP Request (informada por el autor; registro incompleto).** Se ejecutaron 17 escenarios en cuatro configuraciones: 68 combinaciones.
 
