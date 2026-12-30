@@ -122,7 +122,7 @@ La huella coincide con la ejecución comunicada por el entorno de Claude. Esta r
 
 ## F3a de WF2: contrato de integración con n8n
 
-**Estado.** F3a es documental: define en `CARGOFLOW_MASTER_SPEC.md` el contrato de integración de los fragmentos canónicos de F2b con n8n («Fase F3a de WF2: contrato de integración con n8n», sección 9, y «Integración con n8n (fase F3b)», sección 14) y deja definida F3b, la fase posterior que implementa el workflow y lo valida en n8n. F3a está aprobada y cerrada documentalmente por el autor el 28 de diciembre de 2026. De F3b se han ejecutado las sondas preparatorias `M-01` (parcial) y `M-02` (registro incompleto); la implementación del workflow, los adaptadores y la exportación sigue pendiente. Esta sección no sustituye lo anterior: la lógica canónica de F2b y su evidencia (sección «F2b de WF2: lógica canónica aislada») no cambian, y lo que se afirma aquí del comportamiento de n8n es evidencia informada, documentación consultada o lectura de código, no una verificación.
+**Estado.** F3a es documental: define en `CARGOFLOW_MASTER_SPEC.md` el contrato de integración de los fragmentos canónicos de F2b con n8n («Fase F3a de WF2: contrato de integración con n8n», sección 9, y «Integración con n8n (fase F3b)», sección 14) y deja definida F3b, la fase posterior que implementa el workflow y lo valida en n8n. F3a está aprobada y cerrada documentalmente por el autor el 28 de diciembre de 2026. De F3b se han ejecutado las sondas preparatorias `M-01` (superada el 2026-12-29) y `M-02` (registro incompleto); la implementación del workflow, los adaptadores y la exportación sigue pendiente. Esta sección no sustituye lo anterior: la lógica canónica de F2b y su evidencia (sección «F2b de WF2: lógica canónica aislada») no cambian, y lo que se afirma aquí del comportamiento de n8n es evidencia informada, documentación consultada o lectura de código, no una verificación.
 
 | Elemento | Estado |
 |---|---|
@@ -131,7 +131,7 @@ La huella coincide con la ejecución comunicada por el entorno de Claude. Esta r
 | Workflow completo conforme a F3a | No hay evidencia de que exista; el repositorio no contiene ninguno |
 | Adaptadores del contrato | No implementados |
 | Exportación final versionada | No existe |
-| Pruebas `M-01` a `M-24` de F3b y `P-01` a `P-04` | `M-01` parcial y `M-02` ejecutada con registro incompleto (más abajo); ninguna otra ejecutada |
+| Pruebas `M-01` a `M-24` de F3b y `P-01` a `P-04` | `M-01` superada el 2026-12-29 y `M-02` ejecutada con registro incompleto (más abajo); ninguna otra ejecutada |
 
 **Archivos de esta entrega F3a.**
 
@@ -207,7 +207,7 @@ Con `On Error: Continue (using error output)`, los objetos de error pudieron con
 
 **Reproducción independiente en el entorno local del autor (2026-12-27).** Se ejecutó `./automation/investigacion-runindex/reproducir.sh` desde la raíz del Worktree en Linux x86_64, con Node.js v24.19.0 y npm 11.17.0. El script verificó las huellas de los artefactos, obtuvo la etiqueta y el commit fijados de n8n, instaló las dependencias con `npm ci`, reconstruyó `isolated-vm`, compiló el nodo IF y comprobó su huella. Los motores `legacy` y `vm` produjeron la misma matriz A-L y la comparación con `salida.txt` terminó con `OK: la matriz coincide con salida.txt`. Esta reproducción verifica el arnés sintético en ese entorno local; no equivale a ejecutar un workflow en una instancia real de n8n ni sustituye las pruebas de F3b.
 
-**Identidad del entorno (capturas parciales: 2026-12-28 y 2026-12-29).** La captura de la instancia aislada se realizó con Docker en ejecución. La identidad de imagen, versión y runtime quedó registrada. El inventario temporal de nodos se capturó el 2026-12-29; M-01 continúa parcial hasta contrastar sus typeVersion y propiedades con la exportación definitiva de WF2.
+**Identidad del entorno (capturas parciales: 2026-12-28 y 2026-12-29).** La captura de la instancia aislada se realizó con Docker en ejecución. La identidad de imagen, versión y runtime quedó registrada. El inventario temporal de nodos se capturó el 2026-12-29 y permitió completar M-01. Los typeVersion y propiedades de la exportación definitiva de WF2 se verificarán mediante M-23.
 
 | Identidad | Valor registrado |
 |---|---|
@@ -225,7 +225,7 @@ El contenedor declara una referencia fijada por digest y su `RepoDigests` coinci
 
 **Inventario temporal de nodos (2026-12-29; no es WF2).** Se exportó el borrador `M-01-inventario-nodos-wf2`, con 13 nodos, `active: false` y cero conexiones efectivas. La exportación contiene las propiedades de primer nivel `name`, `nodes`, `pinData`, `connections`, `active`, `settings`, `versionId`, `meta`, `nodeGroups`, `id` y `tags`. En `settings` aparecen `executionOrder`, `binaryMode` y `availableInMCP`, con valores `v1`, `separate` y `false`, respectivamente. `meta` contiene `instanceId`. Los objetos de nodo tienen las propiedades `id`, `name`, `parameters`, `position`, `type` y `typeVersion`. No aparece la propiedad `credentials` en ninguno. Las propiedades de `parameters` observadas por tipo son: Code (`jsCode`), HTTP Request (`options`), Loop Over Items (`options`), Stop And Error (ninguna), Switch (`options`, `rules`), IF (`conditions`, `options`), Split Out (`options`) y Schedule Trigger (`rule`). Los Code conservan el código de ejemplo predeterminado de n8n. Este inventario solo captura tipos, versiones y estructura; no es una implementación de WF2 ni su exportación final. Los datos definitivos deberán contrastarse nuevamente con la exportación de WF2 mediante M-23.
 
-La captura del inventario temporal no demuestra todavía la identidad completa de los nodos ni las propiedades de la exportación final de WF2. Por tanto, M-01 continúa parcial. Tampoco se considera validada la integración de WF2 con n8n.
+La captura del inventario temporal completó M-01: quedaron registrados los typeVersion de los nodos inventariados y las propiedades de esa exportación. La exportación final de WF2 se verificará mediante M-23. Esta captura no valida por sí sola la integración funcional de WF2 con n8n.
 
 **Sonda `M-02` del HTTP Request (informada por el autor; registro incompleto).** Se ejecutaron 17 escenarios en cuatro configuraciones: 68 combinaciones.
 
@@ -247,7 +247,7 @@ Resultados informados:
 Limitaciones del registro:
 - No se registraron sistemáticamente los conteos de invocaciones ni los estados finales de todos los escenarios, que `M-02` exige.
 - Este registro no incluye la fecha ni el procedimiento de la sonda, sus estructuras saneadas ni los conjuntos de propiedades, y no vincula sus resultados con la versión, el digest en ejecución y los `typeVersion`.
-- Mientras `M-01` siga parcial, la regla de «Identidad del entorno de n8n» del spec no permite darlos por válidos como resultados de integración. `M-02` no se declara superada.
+- M-01 quedó superada y la identidad del entorno ya está registrada. Sin embargo, las omisiones de este registro de M-02 siguen impidiendo declararla superada: faltan la fecha y el procedimiento, las estructuras saneadas y los conjuntos de propiedades; tampoco se registraron sistemáticamente los conteos de invocaciones y los estados finales.
 - La sonda no demuestra R-END ni el comportamiento de WF2.
 
 **Decisiones de F3a.** El detalle y el efecto de cada una están en «Estado de las decisiones de F3a» del spec.
@@ -263,8 +263,8 @@ Limitaciones del registro:
 **Pruebas nuevas sin n8n (`automation/wf2/tests-n8n/`).** Alojará las pruebas de los adaptadores, la composición y las comprobaciones V-1 a V-5 que puedan automatizarse sin una instancia de n8n, incluidas las pruebas complementarias de `no_reconocido`. Podrá reutilizar `automation/wf2/tests/harness.js` sin modificarlo, cuando corresponda. Tendrá su propio comando de ejecución y su propio registro de resultados; se documentarán en este README cuando existan las pruebas. Actualmente la carpeta, el comando y los resultados no existen. Las 811 pruebas históricas de F2b y su huella permanecen intactas. Esta batería no sustituye las pruebas `M-01` a `M-24` en n8n.
 
 **Qué sigue pendiente.**
-- F3b: el workflow, su exportación, los adaptadores, su composición con los fragmentos y las pruebas `M-01` a `M-24`.
-- Completar `M-01` (`typeVersion` de los nodos y propiedades de la exportación de WF2) y el registro de `M-02`, incluidas las estructuras que entrega n8n 2.34.4.
+- F3b: el workflow, su exportación, los adaptadores, su composición con los fragmentos y las pruebas `M-02` a `M-24`.
+- Completar el registro de `M-02`, incluidas las estructuras que entrega n8n 2.34.4 y los conteos de invocaciones y estados finales.
 - Las pruebas previas a la producción `P-01` a `P-04`.
 - La demostración de R-END en n8n (`M-03` y `M-10`). `M-02` aporta evidencia sobre el HTTP Request y su configuración, pero no demuestra R-END. También siguen pendientes un mecanismo para los casos que la guardia candidata no detecta y las decisiones de F3a listadas arriba.
 - La integración con FastAPI y PostgreSQL, y la verificación de los nodos de n8n, siguen pendientes.
