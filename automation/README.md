@@ -227,21 +227,27 @@ El contenedor declara una referencia fijada por digest y su `RepoDigests` coinci
 
 La captura del inventario temporal completó M-01: quedaron registrados los typeVersion de los nodos inventariados y las propiedades de esa exportación. La exportación final de WF2 se verificará mediante M-23. Esta captura no valida por sí sola la integración funcional de WF2 con n8n.
 
-**Sonda `M-02` del HTTP Request (evidencia ampliada informada por el autor; registro todavía incompleto).**
+**Sonda `M-02` del HTTP Request (evidencia ampliada con Code conectado; registro todavía incompleto).**
 
-Se ejecutó la matriz de cuatro configuraciones en el workflow borrador `M-02-sonda-http-request`, en la instancia aislada de n8n 2.34.4, con HTTP Request `typeVersion` 4.5 (identidad capturada mediante M-01). El workflow de sonda utilizado en esta matriz tenía un Manual Trigger y un HTTP Request, sin un nodo Code de sondeo conectado a sus salidas. Las ejecuciones se hicieron individualmente con `Execute step`, cambiando la URL según el escenario. Por tanto, se observaron directamente las salidas del HTTP Request, no la entrada ni la salida de un adaptador Code.
+Se ejecutó la matriz de cuatro configuraciones en el workflow desechable `M-02-sonda-http-request`, en la instancia aislada de n8n 2.34.4, con HTTP Request `typeVersion` 4.5 (identidad capturada mediante M-01). La sonda tenía un Manual Trigger, un HTTP Request y un nodo Code conectado a sus salidas. El Code se configuró en modo `Run Once for All Items` y ejecutó `return $input.all();`, por lo que actuó como sonda de paso: permitió observar los ítems que recibía y comprobar que los devolvía sin transformarlos. En A y B se conectaron las dos salidas del HTTP Request (`Success` y `Error`) al mismo Code; en C y D se conectó su única salida principal. Para cada escenario se ejecutó individualmente `Execute step` en el HTTP Request y después en el Code, cambiando la URL según el caso. No se ejecutó el workflow completo desde el Manual Trigger.
 
-Configuración común: método GET; credencial Header Auth desechable seleccionada (`M02descartable-05`); `Never Error` activado; `Response Format: Text`; `Include Response Headers and Status` activado; redirecciones y reintentos desactivados; timeout de 1.000 ms. No se modificaron esos parámetros al comparar A-D.
+Configuración común: método GET; credencial Header Auth desechable seleccionada (`M02descartable-05`); `Never Error` activado; `Response Format: Text`; `Include Response Headers and Status` activado; redirecciones y reintentos desactivados; timeout de 1.000 ms. Estos parámetros se mantuvieron al comparar A-D. Solo variaron `On Error` y `Always Output Data`, según la matriz.
 
-La matriz prevista contiene 17 escenarios por configuración: 68 combinaciones. Se ejecutaron 16 escenarios en cada configuración y quedó bloqueado uno (credencial ausente): **64 ejecuciones y 4 escenarios bloqueados**. C-01 tuvo un intento inicial que devolvió un error de URL; se repitió y la ejecución incluida en la matriz obtuvo HTTP 200. El intento inicial no forma parte de las 64 ejecuciones contabilizadas.
+La matriz prevista contiene 17 escenarios por configuración: 68 combinaciones. Se ejecutaron 16 escenarios en cada configuración y quedó bloqueado uno (credencial ausente): **64 ejecuciones del HTTP Request y 4 escenarios bloqueados**. El Code registró 16 invocaciones en A, 17 en B, 16 en C y 16 en D: **65 invocaciones y 65 ítems de salida**. La diferencia se debe exclusivamente a B-17, en el que las dos salidas del HTTP Request produjeron dos ejecuciones independientes del Code, cada una con un ítem. C-01 tuvo un intento inicial que devolvió un error de URL; se repitió y la ejecución incluida en la matriz obtuvo HTTP 200. El intento inicial no forma parte de las 64 ejecuciones contabilizadas.
 
-| Configuración | `On Error` | `Always Output Data` | Ejecutados | Bloqueados |
-|---|---|---:|---:|---:|
-| A | `Continue (using error output)` | Desactivado | 16 | 1 |
-| B | `Continue (using error output)` | Activado | 16 | 1 |
-| C (adoptada) | `Continue` | Desactivado | 16 | 1 |
-| D | `Continue` | Activado | 16 | 1 |
-| **Total** | | | **64** | **4** |
+| Configuración | `On Error` | `Always Output Data` | Escenarios HTTP ejecutados | Invocaciones de Code | Bloqueados |
+|---|---|---:|---:|---:|---:|
+| A | `Continue (using error output)` | Desactivado | 16 | 16 | 1 |
+| B | `Continue (using error output)` | Activado | 16 | 17 | 1 |
+| C (adoptada) | `Continue` | Desactivado | 16 | 16 | 1 |
+| D | `Continue` | Activado | 16 | 16 | 1 |
+| **Total** | | | **64** | **65** | **4** |
+
+**Transmisión al nodo Code.**
+
+En los escenarios ejecutables, el Code recibió los ítems producidos por las salidas conectadas y devolvió el mismo contenido mediante `return $input.all()`. Se comprobó así la transmisión HTTP Request → Code y el número de invocaciones. Esto no valida los adaptadores de WF2: el Code de la sonda no transforma ni clasifica los ítems.
+
+La excepción de cardinalidad fue B-17 (URL sin esquema). El HTTP Request produjo un ítem vacío `{}` por `Success` y un ítem con el error textual por `Error`. El Code mostró `Run 1 of 2` con `{}` y `Run 2 of 2` con el error; fueron dos ejecuciones independientes de un ítem cada una, no un único lote de dos ítems.
 
 **Resultados observados y estructuras saneadas.**
 
@@ -260,7 +266,7 @@ Las respuestas HTTP observadas tienen las propiedades de primer nivel `headers`,
 | 200, cuerpo vacío | No existe la propiedad `body`; se conservan cabeceras y estado |
 | 400 | `body` es `Error 400 simulado`; estado 400 `Bad Request` |
 | 302 | `body` es `Redireccion simulada`; estado 302 `Found`; cabecera `location: /200-list`. No se siguió la redirección |
-| 503 | `body` es `Error 503 simulado`; estado 503 `Service Unavailable`. Lo generó el servidor auxiliar del puerto 8081, no FastAPI |
+| 503 | `body` es `Servicio no disponible simulado`; estado 503 `Service Unavailable`. Lo generó el servidor auxiliar del puerto 8081, no FastAPI |
 | Conexión rechazada | `error` es un objeto con `message`, `name`, `stack` y `code`; `code` es `ECONNREFUSED`. `details` es un objeto con `message`, `httpCode`, `body` y `context`; `httpCode` es `ECONNREFUSED`, `body` es `null` y `context.itemIndex` es `0` |
 | Timeout | `error` es un objeto con `message`, `name`, `stack` y `code`; `code` es `ECONNABORTED`. `details` contiene `message`, `httpCode`, `body` y `context`; `httpCode` es `ECONNABORTED`, `body` es `null` y `context.itemIndex` es `0` |
 | URL con esquema mal formada (`http://[::1`) | `error` es un objeto con `code: ERR_INVALID_URL` e `input: http://[::1`. `details` contiene `message`, `httpCode`, `body` y `context`; `httpCode` es `ERR_INVALID_URL` y `body` es `null` |
@@ -271,26 +277,27 @@ Los elementos de respuesta HTTP y los errores de petición que sí se ejecutaron
 
 **Rutas observadas por configuración.**
 
-- **A:** las respuestas HTTP llegaron por la salida principal. La URL sin esquema llegó por la salida de error. La ruta concreta de los errores `ECONNREFUSED`, timeout y URL mal formada no quedó registrada explícitamente en la evidencia de esa configuración.
-- **B:** las respuestas HTTP llegaron por la salida principal. En `ECONNREFUSED`, timeout y URL mal formada, el usuario confirmó un ítem con el error por `Success` y salida vacía por `Error`. En la URL sin esquema (B-17), `Success` produjo un ítem vacío `{}` y `Error` produjo el ítem con el error textual. Cada salida produjo un ítem.
-- **C:** los 16 escenarios ejecutables produjeron un ítem por la única salida principal. Incluye errores de conexión, timeout, URL mal formada y URL sin esquema.
-- **D:** los 16 escenarios ejecutables produjeron un ítem por la única salida principal. No se observó un `{}` adicional, incluidos los errores de conexión, timeout, URL mal formada y URL sin esquema.
+- **A:** las respuestas HTTP, incluidos 400, 302 y 503, llegaron por `Success`. También llegaron por `Success` los objetos de error de `ECONNREFUSED`, timeout y URL con esquema mal formada. La URL sin esquema llegó por `Error`. El Code se ejecutó una vez por cada escenario ejecutable y recibió un ítem.
+- **B:** las respuestas HTTP y los objetos de error de `ECONNREFUSED`, timeout y URL con esquema mal formada llegaron por `Success`. La URL sin esquema (B-17) produjo un ítem vacío `{}` por `Success` y el error textual por `Error`; el Code se ejecutó dos veces, `Run 1 of 2` con `{}` y `Run 2 of 2` con el error, un ítem en cada ejecución. Los otros 15 escenarios ejecutables produjeron una invocación del Code cada uno.
+- **C:** los 16 escenarios ejecutables produjeron un ítem por la única salida principal, incluidos los errores de conexión, timeout, URL mal formada y URL sin esquema. El Code se ejecutó una vez por escenario.
+- **D:** los 16 escenarios ejecutables produjeron un ítem por la única salida principal, incluidos los errores de conexión, timeout, URL mal formada y URL sin esquema. El Code se ejecutó una vez por escenario. Aunque `Always Output Data` estaba activado, no se observó un ítem vacío adicional: el error de la URL sin esquema ya ocupaba la salida principal.
+
+En A y B, `Never Error` mantuvo las respuestas HTTP no 2xx por `Success`. Los errores de una petición ya creada también se observaron por `Success`; el error textual previo al envío de la URL sin esquema salió por `Error`.
 
 La credencial ausente quedó bloqueada en A, B, C y D; no debe contarse como un error observado ni como un escenario superado. Los ensayos ejecutables utilizaron la credencial seleccionada.
 
-El 503 lo generó el servidor auxiliar del puerto 8081, no FastAPI. El puerto 8082 se utilizó para provocar `ECONNREFUSED` y el puerto 8083 para el timeout. El fixture principal del puerto 8080 generó los demás casos HTTP. Las respuestas HTTP capturadas en C y D incluyen cabeceras `Date` del 2026-12-30 UTC, correspondientes al 2026-12-29 en la zona `America/Bogota`.
+El 503 lo generó el servidor auxiliar del puerto 8081, no FastAPI. El puerto 8082 se utilizó para provocar `ECONNREFUSED` y el puerto 8083 para el timeout. El fixture principal del puerto 8080 generó los demás casos HTTP. Las cabeceras `Date` corresponden al momento de cada ejecución y pueden variar entre escenarios; no forman parte del contrato de los cuerpos ni de la clasificación.
 
 **Limitaciones que mantienen M-02 incompleta.**
 
-- La matriz no incluyó el nodo Code de sondeo exigido por M-02. No se capturaron sus entradas, sus salidas ni sus invocaciones por escenario y configuración.
-- Tampoco se registró sistemáticamente el estado final de la ejecución de n8n para cada escenario.
-- La ausencia de credencial no pudo ejecutarse; por tanto, su forma de error y su ruta no están verificadas por esta matriz.
-- La ruta de salida de los tres errores de petición ya creada en A no quedó documentada explícitamente.
-- Los resultados y estructuras se informaron durante la sesión, pero no se versionaron exportaciones ni datos de ejecución saneados de la sonda.
-- La identidad de n8n y el inventario de nodos constan en M-01; esta evidencia no incluye una exportación de M-02 que permita auditar de manera independiente el cableado y las propiedades de cada ejecución.
+- El caso de credencial ausente quedó bloqueado en A, B, C y D: n8n no permitió ejecutar el nodo sin una credencial seleccionada. No se modificó ni eliminó la credencial para forzar el escenario. Por tanto, la forma y la ruta de ese error siguen sin verificarse.
+- No se registró sistemáticamente el estado final de n8n para cada escenario; se conservaron las observaciones de los nodos HTTP Request y Code, no un registro formal de estado por ejecución.
+- Los resultados saneados y los conteos están documentados en este README y en la evidencia de la sesión, pero no se versionaron los datos de ejecución individuales de la sonda.
+- Se recibió y auditó una exportación JSON de `M-02-sonda-http-request` correspondiente a D. Confirma la estructura de la sonda, la conexión de la salida principal al Code, los parámetros de D y que el workflow estaba inactivo; no acredita las configuraciones A, B y C ni sustituye los datos de ejecución. La exportación todavía no está versionada en `automation/`.
+- El Code de la sonda solo devuelve los ítems sin transformarlos. La matriz verifica la transmisión y las invocaciones, no la implementación ni el resultado de los adaptadores de WF2.
 - La sonda no demuestra R-END ni el comportamiento del workflow completo de WF2.
 
-Por tanto, M-02 **no se declara superada**. La matriz aporta evidencia observada para los 16 escenarios ejecutables de cada configuración y permite precisar el comportamiento de A-D, pero no satisface todavía todos los registros exigidos por la prueba M-02.
+Por tanto, M-02 **no se declara superada**. La matriz ya verifica las salidas del HTTP Request y su transmisión al Code conectado: 64 escenarios HTTP ejecutados, 65 invocaciones del Code y 4 escenarios bloqueados. Siguen pendientes el caso de credencial ausente, el registro sistemático del estado final por escenario y la conservación versionada de los datos de ejecución saneados y de la exportación de la sonda. La matriz tampoco sustituye las pruebas de los adaptadores ni demuestra R-END o el comportamiento del workflow completo de WF2.
 
 **Decisiones de F3a.** El detalle y el efecto de cada una están en «Estado de las decisiones de F3a» del spec.
 - Definidas como contrato, sin cerrar y con su validación en n8n pendiente (el spec indica las pruebas de cada una): el reconocimiento estructural de lo que entrega un HTTP Request; el valor `no_reconocido` (el código de F2b ya lo clasifica; su oráculo y sus pruebas no lo cubren; para el `PATCH` queda sujeto a `F3a-P4`); `ECONNREFUSED` como `comunicacion`; `Response Format: Text` con respuesta completa; los nodos Code en el modo «una vez para todos los ítems»; la correlación por vinculación de ítems; el nodo «resumen»; la garantía mínima; la prueba de un 503 real y la identidad del entorno. Los tres criterios de cierre están definidos y son documentales.
