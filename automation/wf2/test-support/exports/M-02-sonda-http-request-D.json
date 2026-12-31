@@ -1,0 +1,107 @@
+{
+  "name": "M-02-sonda-http-request",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "809cdc1a-2be2-49ae-8bb1-c364997bbef3",
+      "name": "M02 - Iniciar sonda"
+    },
+    {
+      "parameters": {
+        "url": "host.docker.internal:8080/200-list",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text",
+              "outputPropertyName": "body"
+            }
+          },
+          "timeout": 1000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "244fabfa-6a17-4b87-abd4-9e91d2e4d4ed",
+      "name": "M02 - HTTP Request",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "HQEOYxYh6TMGKtQF",
+          "name": "M02-DESCARTABLE-05"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "854ecc11-6b2c-4aef-92e9-574792bd2339",
+      "name": "M02 - Code sonda"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "M02 - Iniciar sonda": {
+      "main": [
+        [
+          {
+            "node": "M02 - HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M02 - HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "M02 - Code sonda",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "729b0195-b96c-4cfd-acaf-f5595edd8eea",
+  "meta": {
+    "instanceId": "26513c071b1caebb11dd8ab0881bf34e8260df5127f81ae3827dec244a2ccf2f"
+  },
+  "nodeGroups": [],
+  "id": "ANrJ4Q02RCFeSpgI",
+  "tags": []
+}
