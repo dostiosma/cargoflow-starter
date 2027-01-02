@@ -122,16 +122,16 @@ La huella coincide con la ejecución comunicada por el entorno de Claude. Esta r
 
 ## F3a de WF2: contrato de integración con n8n
 
-**Estado.** F3a es documental: define en `CARGOFLOW_MASTER_SPEC.md` el contrato de integración de los fragmentos canónicos de F2b con n8n («Fase F3a de WF2: contrato de integración con n8n», sección 9, y «Integración con n8n (fase F3b)», sección 14) y deja definida F3b, la fase posterior que implementa el workflow y lo valida en n8n. F3a está aprobada y cerrada documentalmente por el autor el 28 de diciembre de 2026. De F3b se han ejecutado las sondas preparatorias `M-01` (superada el 2026-12-29) y `M-02` (registro incompleto); la implementación del workflow, los adaptadores y la exportación sigue pendiente. Esta sección no sustituye lo anterior: la lógica canónica de F2b y su evidencia (sección «F2b de WF2: lógica canónica aislada») no cambian, y lo que se afirma aquí del comportamiento de n8n es evidencia informada, documentación consultada o lectura de código, no una verificación.
+**Estado.** F3a es documental: define en `CARGOFLOW_MASTER_SPEC.md` el contrato de integración de los fragmentos canónicos de F2b con n8n («Fase F3a de WF2: contrato de integración con n8n», sección 9, y «Integración con n8n (fase F3b)», sección 14). F3a fue aprobada y cerrada documentalmente por el autor el 28 de diciembre de 2026. F3b está en curso: existe un borrador de `WF2-CargoFlow-F3b` en n8n Self Hosted 2.34.4, inactivo y ejecutado manualmente; los adaptadores y su composición están implementados en el worktree; la batería local tiene 78 pruebas aprobadas. En integración, `M-01`, `M-11` y `M-12` están superadas; `M-02` conserva un registro incompleto. `M-03` a `M-10` y `M-13` a `M-24` siguen pendientes. La exportación final versionada y su auditoría mediante `M-23` siguen pendientes. Este README registra evidencia y estado sin sustituir la fuente normativa ni ampliar el contrato del spec.
 
 | Elemento | Estado |
 |---|---|
 | Prototipo parcial de dos nodos (sección «Prototipo parcial de WF2») | Documentado a partir de una comprobación anterior de la instancia; su existencia actual no se ha verificado. No es WF2 |
 | Experimentos en la instancia aislada, incluida una adaptación experimental de errores | Informados por el autor y no versionados. No son el workflow completo ni los adaptadores del contrato |
-| Workflow completo conforme a F3a | No hay evidencia de que exista; el repositorio no contiene ninguno |
-| Adaptadores del contrato | No implementados |
+| Workflow de F3b en n8n | Borrador de `WF2-CargoFlow-F3b` en n8n 2.34.4, inactivo; la exportación final no está versionada ni auditada, y la validación completa sigue pendiente |
+| Adaptadores del contrato | Implementados en `automation/wf2/wf2-n8n-adapters.js` en el worktree F3b; su composición tiene pruebas locales |
 | Exportación final versionada | No existe |
-| Pruebas `M-01` a `M-24` de F3b y `P-01` a `P-04` | `M-01` superada el 2026-12-29 y `M-02` ejecutada con registro incompleto (más abajo); ninguna otra ejecutada |
+| Pruebas `M-01` a `M-24` de F3b y `P-01` a `P-04` | `M-01`, `M-11` y `M-12` superadas; `M-02` ejecutada con registro incompleto; `M-03` a `M-10` y `M-13` a `M-24` pendientes; `P-01` a `P-04` pendientes |
 
 **Archivos de esta entrega F3a.**
 
@@ -299,23 +299,72 @@ El 503 lo generó el servidor auxiliar del puerto 8081, no FastAPI. El puerto 80
 
 Por tanto, M-02 **no se declara superada**. La matriz ya verifica las salidas del HTTP Request y su transmisión al Code conectado: 64 escenarios HTTP ejecutados, 65 invocaciones del Code y 4 escenarios bloqueados. Siguen pendientes el caso de credencial ausente, el registro sistemático del estado final por escenario y la conservación versionada de los datos de ejecución saneados. La matriz tampoco sustituye las pruebas de los adaptadores ni demuestra R-END o el comportamiento del workflow completo de WF2.
 
+
+**Integración M-11 en n8n y FastAPI (2027-01-01, America/Bogota; registros del proxy en UTC 2027-01-02).**
+
+**Entorno y datos.** Workflow `WF2-CargoFlow-F3b` en n8n Self Hosted 2.34.4, mantenido inactivo y ejecutado manualmente. FastAPI y PostgreSQL en el proyecto Docker desechable `cargoflow-wf2-integration`, base `cargoflow_wf2`. Se prepararon seis Shipments `in_transit`, con prioridades normal, retardos distintos (5, 15, 30, 45, 60 y 90 minutos al sembrar los datos) y tiempos estimados distintos (120, 150, 180, 210, 240 y 270 minutos). Los UUID fueron únicos. El GET real devolvió exactamente los seis identificadores y el orden contractual: casos 01, 06, 05, 04, 03 y 02.
+
+**Ejecución positiva: seis respuestas 200 reales.** Se ejecutó el workflow completo contra FastAPI real. El resumen fue `recibidos: 6`, `omitidos: 0`, `patch_intentados: 6`, `actualizados: 6`. Los seis resultados de `clasificación` fueron `riesgo_actualizado`, con el ID correspondiente y código 200. El adaptador/clasificador validó el ID y la coincidencia del score devuelto con el enviado dentro de la tolerancia contractual de `1e-9`. Una nueva consulta GET a FastAPI confirmó la persistencia de los seis scores, con diferencia `0.0` frente a los ecos PATCH:
+
+| Caso | Score persistido |
+|---|---:|
+| M11-Caso-01 | 0.057191574111111 |
+| M11-Caso-06 | 0.277270329234568 |
+| M11-Caso-05 | 0.211929120388889 |
+| M11-Caso-04 | 0.185061851873016 |
+| M11-Caso-03 | 0.149238827185185 |
+| M11-Caso-02 | 0.099086592622222 |
+
+**Escenario A: respuestas 200, 400, 404 y timeout.** Se interpuso un proxy temporal en la red Docker de integración. El primer PATCH se reenvió a FastAPI y recibió 200; el segundo recibió un 400 simulado; el tercero, un 404 simulado; el cuarto provocó un timeout de 30 segundos desde la perspectiva de n8n. `clasificación` generó, respectivamente, `riesgo_actualizado`, `estado_cambiado`, `shipment_inexistente` y `resultado_incierto`. El nodo `detener_por_error` recibió el ID del cuarto Shipment y detuvo la ejecución. El registro del proxy contiene exactamente cuatro PATCH: los casos 03 y 02 no recibieron PATCH posteriores.
+
+**Limitación del timeout A.** El proxy introdujo la demora antes de reenviar el cuarto PATCH a FastAPI. La prueba demuestra que n8n produjo el timeout reconocido por el adaptador y que WF2 detuvo el ciclo; no demuestra el caso de una actualización ya confirmada por FastAPI cuyo 200 se pierde o llega después del timeout. No se debe interpretar como evidencia de rollback o de ausencia de persistencia en ese escenario.
+
+**Escenario B: 200 con identificador ajeno.** En otra ejecución, el proxy recibió el PATCH del caso 01 y devolvió HTTP 200 con el ID del caso 06. `clasificación` produjo `error_de_contrato`, `accion: detener`, conservó el ID solicitado y registró el código HTTP 200. `detener_por_error` detuvo la ejecución. La auditoría específica de M-11-B confirmó un único PATCH recibido por el proxy y cero PATCH posteriores: los otros cinco Shipments no fueron enviados.
+
+**Alcance y conservación de evidencia.** Los escenarios 400, 404, timeout y 200 con ID ajeno fueron inyectados por el proxy, no devueltos por FastAPI. El GET y los seis PATCH de la ejecución positiva sí utilizaron FastAPI real y la persistencia real de PostgreSQL. El manifiesto y los registros saneados del proxy se conservaron temporalmente bajo `/tmp/wf2-m11-manifest.json` y `/tmp/wf2-m11-proxy/` (`requests-M11-A.jsonl` y `requests-M11-B.jsonl`); no están versionados en Git y pueden desaparecer al limpiar el entorno. La evidencia corresponde a las ejecuciones observadas en esta instancia y no sustituye la auditoría de la exportación final mediante M-23 ni demuestra R-END, exclusión entre ejecuciones o preparación para producción.
+
+
+**Integración M-12: secuencialidad del bucle en n8n (2027-01-01, America/Bogota; registros del proxy en UTC 2027-01-02).**
+
+**Entorno y preparación.** Workflow `WF2-CargoFlow-F3b` en n8n Self Hosted 2.34.4, inactivo y ejecutado manualmente. FastAPI y PostgreSQL en el proyecto Docker `cargoflow-wf2-integration`. El GET real devolvía seis Shipments `in_transit`; el proxy temporal seleccionó los primeros cinco y conservó el orden original, sin borrar ni modificar el sexto registro. El GET y los PATCH pasaron por el proxy. Este utilizó `ThreadingHTTPServer`, capaz de atender peticiones concurrentes, y reenvió los PATCH al backend real.
+
+**Resultado funcional.** El GET a través del proxy respondió HTTP 200 con cinco Shipments. El resumen de n8n fue `recibidos: 5`, `omitidos: 0`, `patch_intentados: 5`, `actualizados: 5`. Los cinco PATCH recibieron HTTP 200.
+
+**Orden y secuencialidad.** El orden de los PATCH coincidió exactamente con el orden de los cinco identificadores devueltos por el GET:
+
+| Orden | Shipment ID | HTTP | Duración observada |
+|---:|---|---:|---:|
+| 1 | `20346c35-a36b-4c5f-8469-7d04473c24ee` | 200 | 135,02 ms |
+| 2 | `49b5605e-e3e3-5b38-9859-101abdbf0654` | 200 | 15,11 ms |
+| 3 | `3370d333-167f-5655-b3f1-679195409e5e` | 200 | 158,61 ms |
+| 4 | `2f79f61d-9761-590d-9f2d-f40e9920567b` | 200 | 26,00 ms |
+| 5 | `8c35fca1-283c-5b4f-bc4c-db98c69be4ac` | 200 | 12,73 ms |
+
+El registro contiene 12 eventos: inicio y fin del GET, e inicio y fin de cada uno de los cinco PATCH. Se compararon las marcas `monotonic_ns` de cada petición: el inicio de cada PATCH fue posterior o igual al fin del PATCH anterior. No se observó solapamiento. Al ser un proxy multihilo, el resultado no depende de que el servidor de prueba serialice por sí mismo las peticiones.
+
+**Veredicto.** `M-12` superada: cinco Shipments procesados en el mismo orden de la lista, cinco respuestas HTTP 200 y ninguna petición iniciada antes de finalizar la anterior.
+
+**Evidencia y conservación.** El registro está conservado en `automation/wf2/test-support/evidence/M-12/requests-M12.jsonl`. Su SHA-256 es `c69528ce99ca449b320bed02f77b52d88798b623289e30a8eb2b83f348784355`. El código auxiliar del proxy se conserva en `automation/wf2/test-support/m12-sequential-proxy.py`, SHA-256 `28af260289ffbed40ab253161d0ecd4e2e863ad3df7743010c12abb50220ec3d`. Tras la prueba, las URL de ambos HTTP Request se restauraron al backend y el contenedor temporal fue retirado.
+
+**Alcance.** La prueba acredita la secuencialidad dentro de esta ejecución controlada. No demuestra exclusión entre dos ejecuciones simultáneas de WF2, ni sustituye las pruebas restantes, la demostración de R-END o la auditoría de la exportación final mediante `M-23`.
+
 **Decisiones de F3a.** El detalle y el efecto de cada una están en «Estado de las decisiones de F3a» del spec.
 - Definidas como contrato, sin cerrar y con su validación en n8n pendiente (el spec indica las pruebas de cada una): el reconocimiento estructural de lo que entrega un HTTP Request; el valor `no_reconocido` (el código de F2b ya lo clasifica; su oráculo y sus pruebas no lo cubren; para el `PATCH` queda sujeto a `F3a-P4`); `ECONNREFUSED` como `comunicacion`; `Response Format: Text` con respuesta completa; los nodos Code en el modo «una vez para todos los ítems»; la correlación por vinculación de ítems; el nodo «resumen»; la garantía mínima; la prueba de un 503 real y la identidad del entorno. Los tres criterios de cierre están definidos y son documentales.
 - **R-END está definido como requisito, no como garantía:** ninguna ejecución puede terminar como correcta sin un único resumen válido, y no hay un mecanismo demostrado que lo impida en todos los casos.
-- Decidida por el autor: `F3a-P1`, ubicación del adaptador, opción B (`automation/wf2/wf2-n8n-adapters.js`, archivo que todavía no existe).
+- Decidida por el autor: `F3a-P1`, ubicación del adaptador, opción B (`automation/wf2/wf2-n8n-adapters.js`). El archivo existe en el worktree y contiene la implementación de los adaptadores. La validación de su integración se documenta por separado.
 - Decidida por el autor: `F3a-P2`, `On Error: Continue` en los dos HTTP Request, con una única salida principal conectada al adaptador y `Always Output Data` desactivado. Se apoya en la sonda `M-02`, con las limitaciones anteriores.
-- Decidida por el autor: `F3a-P5`, ubicación de las pruebas nuevas sin n8n: `automation/wf2/tests-n8n/`, fuera de `automation/wf2/tests/` (la carpeta todavía no existe).
+- Decidida por el autor: `F3a-P5`, ubicación de las pruebas nuevas sin n8n: `automation/wf2/tests-n8n/`, fuera de `automation/wf2/tests/`. La carpeta existe y contiene seis archivos de pruebas.
 - Bloquea el cierre de F3b y la preparación para producción, pero no el inicio de F3b: `F3a-P3`, mecanismo preventivo de R-END. Además, `F3a-P6` no bloquea el inicio, pero debe quedar decidida y documentada, con su evidencia, antes de declarar F3b cerrada. El ajuste `Always Output Data` de los HTTP Request ya quedó fijado como desactivado por `F3a-P2`, y `F3a-P3` no lo reabre. Para `F3a-P3` se recomienda una guardia desde el Schedule Trigger; no detecta dos ejecuciones de «resumen» ni un contenido inválido, así que no basta por sí sola. Se investigó añadir `$node["resumen"].runIndex === 0`: detecta las repeticiones en la prueba sintética, pero depende de una propiedad no documentada y no está adoptada.
 - Otras pendientes: `F3a-P4` (recomendado no cambiar F2b); `F3a-P6`, propiedades verificadas de la exportación.
 - También bloquean la producción: `F3a-P7` (vigilancia de R-END), `F3a-P8` (exclusión entre ejecuciones) y `F3a-P9` (límite de espera de bloqueo del `PATCH` de riesgo).
 
-**Pruebas nuevas sin n8n (`automation/wf2/tests-n8n/`).** Alojará las pruebas de los adaptadores, la composición y las comprobaciones V-1 a V-5 que puedan automatizarse sin una instancia de n8n, incluidas las pruebas complementarias de `no_reconocido`. Podrá reutilizar `automation/wf2/tests/harness.js` sin modificarlo, cuando corresponda. Tendrá su propio comando de ejecución y su propio registro de resultados; se documentarán en este README cuando existan las pruebas. Actualmente la carpeta, el comando y los resultados no existen. Las 811 pruebas históricas de F2b y su huella permanecen intactas. Esta batería no sustituye las pruebas `M-01` a `M-24` en n8n.
+**Pruebas nuevas sin n8n (`automation/wf2/tests-n8n/`).** La carpeta existe y contiene seis archivos: `referencia.test.js`, `validacion.test.js`, `calculo.test.js`, `clasificacion.test.js`, `resumen.test.js` y `composicion.test.js`. Se ejecutó `node --test automation/wf2/tests-n8n/*.test.js` en el entorno local del autor, con Node.js v24.19.0: **78 pruebas aprobadas, 0 fallidas**. La batería cubre los adaptadores, la composición y los comportamientos definidos en esos tests; no sustituye las pruebas de integración M-01 a M-24 en n8n. Las 811 pruebas históricas de F2b y su huella permanecen intactas.
 
 **Qué sigue pendiente.**
-- F3b: el workflow, su exportación, los adaptadores, su composición con los fragmentos y las pruebas `M-02` a `M-24`.
+- F3b sigue en curso y no se declara cerrada. Existe un borrador del workflow en n8n 2.34.4, inactivo; los adaptadores y su composición están implementados y la batería local registra 78 pruebas aprobadas. `M-01`, `M-11` y `M-12` están superadas; `M-02` conserva un registro incompleto. `M-03` a `M-10` y `M-13` a `M-24` siguen pendientes. La exportación final y su auditoría mediante `M-23` también siguen pendientes. Los resultados de `M-11` y `M-12` se documentan en sus respectivos apartados.
 - Completar el registro de `M-02`, incluidas las estructuras que entrega n8n 2.34.4 y los conteos de invocaciones y estados finales.
 - Las pruebas previas a la producción `P-01` a `P-04`.
 - La demostración de R-END en n8n (`M-03` y `M-10`). `M-02` aporta evidencia sobre el HTTP Request y su configuración, pero no demuestra R-END. También siguen pendientes un mecanismo para los casos que la guardia candidata no detecta y las decisiones de F3a listadas arriba.
-- La integración con FastAPI y PostgreSQL, y la verificación de los nodos de n8n, siguen pendientes.
+- La integración con FastAPI y PostgreSQL tiene evidencia funcional parcial: `M-11` verificó un GET real, seis PATCH reales con respuesta 200 y la persistencia de los seis scores; también se probaron escenarios controlados de 400, 404, timeout e identificador ajeno mediante un proxy temporal. `M-12` verificó cinco PATCH reenviados al backend real, en el orden del GET y sin solapamiento, mediante un proxy multihilo. Estas pruebas no sustituyen las restantes pruebas de integración ni la auditoría de la exportación final mediante `M-23`.
 - La exclusión entre ejecuciones sigue pendiente y es bloqueante para producción.
 - La versión de Node.js del entorno de las pruebas de F2b no se considera equivalente a la de n8n.
